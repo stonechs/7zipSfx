@@ -7,6 +7,13 @@
 - 验证：显式 BCJ2 单文件安全样例启动为 `OriginalName.exe`，子进程延迟退出码 37 原样返回，隔离 TEMP 清空；此前目标 EasyDuplicate BCJ2 包按同一解析器解压出 1,209,856 B，SHA-256 与 `D:\tools\EasyDuplicate.exe` 一致，未启动安装程序。
 - 人工串联出的另一种 4-coder 链接布局返回“不支持”；这是有意的窄格式限制，不代表所有名为 BCJ2 的 7z 归档均兼容。目标 EasyDuplicate 归档布局已单独通过哈希验证。
 
+## 2026-12-03 7-Zip SFX 压力测试集
+
+- 新增 `tests/sfx-pressure/Run-SfxPressure.ps1` 和无害测试 EXE 源码。自动生成 x86/x64、85 KiB 至 16.3 MiB 的 PE 样例，尾部含重复或伪随机 overlay；用 7-Zip BCJ2/LZMA 归档、拼接 SFX、无前台交互运行，并核对启动 marker、原文件名、退出码和 TEMP 清理。
+- 负向覆盖 LZMA2、Copy、BCJ+LZMA、BZip2、多文件、非 EXE 文件名、无效 7z 版本和无归档；确认不支持的包返回 65/68/81 对应码，子程序未运行且 TEMP 无残留。
+- 每个 SFX 进程设 60 秒超时。2026-12-03 最终版运行 15/15 通过，含 16 MiB 随机和重复数据；结果 CSV 在 `build/sfx-pressure/20261203-170827/results.csv`。
+- 命令：`pwsh -NoProfile -File .\tests\sfx-pressure\Run-SfxPressure.ps1`。结果和临时测试包写入忽略目录 `build/sfx-pressure/<时间戳>/`。
+
 ## 2026-12-03 PE 重定位/调试数据清零脚本
 
 - 新增 `tools/strip-pe-reloc-debug.ps1`。清空 Base Relocation 和 Debug 数据目录、`.reloc`/`.debug*` 节原始内容及 Debug 目录引用的负载；保留 PE 节表、节偏移和文件长度，不原地修改输入文件。
