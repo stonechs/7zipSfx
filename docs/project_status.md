@@ -13,6 +13,7 @@
 - 支持单文件、普通头、单 Folder。除原有的单流 LZMA1 和 BCJ + LZMA1 外，支持 7-Zip 自动 BCJ2（主流及 CALL、JMP 流用 LZMA1，控制流直存），以及显式 `-m0=BCJ2 -m1=LZMA`（只压主流）。任意自定义 coder 拓扑仍拒绝。
 - 四条 packed stream 的大小分别受归档数据边界约束，合并前检查主流与两个地址流长度之和和地址对齐。沿用极简版策略，CRC 字段只跳过。
 - 普通头的纯 LZMA、BCJ + LZMA、自动和显式 BCJ2 的无副作用 EXE 全部运行退出 0。LZMA2 和自定义多层 LZMA 拓扑退出 68，隔离 TEMP 无残留。
+- 2026-12-03 对 Crinkler O1 / Hash 32 MiB 版做端到端 smoke test：单文件 BCJ2 + LZMA 归档中放入带 `asInvoker` manifest 的自制测试 EXE；stub 启动子进程后仍存活，等待其延迟 3 秒后退出，并将退出码 37 原样返回。子进程收到带空格参数及其他参数，stub 删除临时 EXE 并清空隔离 TEMP 目录。未运行 EasyDuplicate。
 - `4test/EasyDuplicate-bcj2-fixed.exe` 保留原有 422,966 B 的 BCJ2 归档，使用新 stub 后为 431,158 B，`7z t` 通过。同一 EXE 的实际 BCJ 归档为 427,061 B，配 6,144 B 单流 stub 共 433,205 B，四流组合少 2,047 B。
 - 使用同一组解码对象只解压 EasyDuplicate，得到 1,278,976 B，SHA-256 与 `D:\tools\EasyDuplicate.exe` 一致，未启动该安装程序。
 
