@@ -247,11 +247,13 @@ static int read_bcj2_layout(Reader *r, size_t count, unsigned *props)
     if (!match(r, "\x14\x03\x03\x01\x1b\x04\x01", 7))
         return 0;
     /*
-     * 注意：下面两个数组不是压缩流内容，而是 Folder 中编码器的连接描述。
-     * C 字符串里的每个 \xNN 是一个十六进制字节；raw_bonds 展开为
-     * 01 00 00 02 03 04，其中 01 表示绑定对数量，其余是这类 Folder
-     * 的绑定对/打包流索引字段。数组含有 00，因此必须用显式长度 match，
-     * 不能用 strlen。这里整段匹配已验证布局，不构造任意编码器图。
+     * 下面两个数组不是压缩流内容，而是 Folder 中编码器的连接描述。
+     * C 字符串里的每个 \xNN 是一个十六进制字节。raw_bonds 展开为
+     * 01 00 00 02 03 04：01 00 是 (InIndex=1, OutIndex=0) 绑定对，
+     * 00 02 03 04 是四个 packed stream 的索引。绑定对数量由总输出流数推得，
+     * 不单独写入。auto_bonds 的 05 00、04 01、03 02 是三个绑定对，
+     * 02 06 01 00 是四个 packed stream 的索引。数组含有 00，因此必须用
+     * 显式长度 match，不能用 strlen；这里整段匹配已验证布局，不构造任意编码器图。
      */
     if (count == 2)
         return match(r, raw_bonds, sizeof(raw_bonds) - 1);
