@@ -1,5 +1,12 @@
 # 7-Zip SfxSetup 构建状态
 
+## 2026-12-03 单文件 BCJ2 专用精简版
+
+- 按当前 7-Zip 输出收窄为单文件 BCJ2 路径：仅接收已验证的两种 BCJ2 coder 布局；读取 `FilesInfo/Name`，只接受安全 basename 且扩展名为 `.exe`，解压后沿用归档文件名启动。删除命令行参数转发。
+- `pwsh -File .\build\build-sfxsetup-micro-crinkler-minimal.ps1` 使用 clang-cl `-O1 -Oz`、Crinkler O1/32 MiB 生成 x86 stub：3,833 B（含 16 B 解码尾部填充），相较原 BCJ2 stub 4,401 B 减少 568 B（12.9%）。未压缩链接代码 5,339 B。
+- 验证：显式 BCJ2 单文件安全样例启动为 `OriginalName.exe`，子进程延迟退出码 37 原样返回，隔离 TEMP 清空；此前目标 EasyDuplicate BCJ2 包按同一解析器解压出 1,209,856 B，SHA-256 与 `D:\tools\EasyDuplicate.exe` 一致，未启动安装程序。
+- 人工串联出的另一种 4-coder 链接布局返回“不支持”；这是有意的窄格式限制，不代表所有名为 BCJ2 的 7z 归档均兼容。目标 EasyDuplicate 归档布局已单独通过哈希验证。
+
 ## 2026-12-03 PE 重定位/调试数据清零脚本
 
 - 新增 `tools/strip-pe-reloc-debug.ps1`。清空 Base Relocation 和 Debug 数据目录、`.reloc`/`.debug*` 节原始内容及 Debug 目录引用的负载；保留 PE 节表、节偏移和文件长度，不原地修改输入文件。

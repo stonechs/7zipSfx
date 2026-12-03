@@ -39,7 +39,8 @@ static Bool SeekArchive(CSzFile *file)
   return False;
 }
 #else
-static SRes ExtractOverlay(const Byte *view, size_t size, Byte **out, size_t *outSize)
+static SRes ExtractOverlay(const Byte *view, size_t size, Byte **out, size_t *outSize,
+    uint16_t *fileName, size_t nameCapacity, size_t *fileNameSize)
 {
   size_t i, limit;
   SRes result = SZ_ERROR_NO_ARCHIVE;
@@ -52,7 +53,8 @@ static SRes ExtractOverlay(const Byte *view, size_t size, Byte **out, size_t *ou
   {
     if (view[i] == '7' && memcmp(view + i, "7z\xbc\xaf\x27\x1c", k7zSignatureSize) == 0)
     {
-      result = sevenzip_extract_exe(view + i, size - i, out, outSize);
+      result = sevenzip_extract_exe(view + i, size - i, out, outSize,
+          fileName, nameCapacity, fileNameSize);
       if (result == SZ_OK || result == SZ_ERROR_MEM)
         break;
     }
@@ -86,22 +88,11 @@ static Bool CreateTempDir(WCHAR *path)
 
 static int RunExe(WCHAR *path)
 {
-  const WCHAR *args = GetCommandLineW();
   SHELLEXECUTEINFOW launch = {0};
   DWORD code = 1;
-  Bool quoted = False;
-  while (*args)
-  {
-    if (*args == L'"')
-      quoted = !quoted;
-    else if (!quoted && (*args == L' ' || *args == L'\t'))
-      break;
-    ++args;
-  }
   launch.cbSize = sizeof(launch);
   launch.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_DDEWAIT;
   launch.lpFile = path;
-  launch.lpParameters = args;
   launch.nShow = SW_SHOWNORMAL;
   if (ShellExecuteExW(&launch) && launch.hProcess)
   {
@@ -115,6 +106,7 @@ static int RunExe(WCHAR *path)
 int APIENTRY WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR command, int show)
 {
   WCHAR path[MAX_PATH];
+  uint16_t exe_name[MAX_PATH];
   CSzFile archive;
   HANDLE mapping = NULL;
   const Byte *view = NULL;
@@ -123,7 +115,7 @@ int APIENTRY WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR command, int 
 #endif
   UInt64 fileSize;
   Byte *buffer = NULL;
-  size_t size;
+  size_t size, exe_name_size;
   int code = 1;
   SRes result;
   DWORD len = GetModuleFileNameW(NULL, path, MAX_PATH);
@@ -147,9 +139,11 @@ int APIENTRY WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR command, int 
     goto cleanup;
 #ifndef SFX_NO_CRC
   result = sevenzip_extract_exe(view + (size_t)offset,
-      (size_t)(fileSize - offset), &buffer, &size);
+      (size_t)(fileSize - offset), &buffer, &size,
+      exe_name, MAX_PATH, &exe_name_size);
 #else
-  result = ExtractOverlay(view, (size_t)fileSize, &buffer, &size);
+  result = ExtractOverlay(view, (size_t)fileSize, &buffer, &size,
+      exe_name, MAX_PATH, &exe_name_size);
 #endif
   UnmapViewOfFile(view);
   code = 64 + result;
@@ -160,17 +154,21 @@ int APIENTRY WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR command, int 
   {
     CSzFile output;
     size_t dirLen = wcslen(path);
-    memcpy(path + dirLen, L"\\setup.exe", sizeof(L"\\setup.exe"));
-    output.handle = CreateFileW(path, GENERIC_WRITE, 0, NULL,
-        CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (output.handle != INVALID_HANDLE_VALUE)
+    if (exe_name_size && dirLen + exe_name_size + 1 < MAX_PATH)
     {
-      size_t written = size;
-      WRes writeResult = File_Write(&output, buffer, &written);
-      WRes closeResult = File_Close(&output);
-      if (!writeResult && !closeResult && written == size)
-        code = RunExe(path);
-      DeleteFileW(path);
+      path[dirLen] = L'\\';
+      memcpy(path + dirLen + 1, exe_name, (exe_name_size + 1) * sizeof(WCHAR));
+      output.handle = CreateFileW(path, GENERIC_WRITE, 0, NULL,
+          CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+      if (output.handle != INVALID_HANDLE_VALUE)
+      {
+        size_t written = size;
+        WRes writeResult = File_Write(&output, buffer, &written);
+        WRes closeResult = File_Close(&output);
+        if (!writeResult && !closeResult && written == size)
+          code = RunExe(path);
+        DeleteFileW(path);
+      }
     }
     path[dirLen] = 0;
     RemoveDirectoryW(path);
