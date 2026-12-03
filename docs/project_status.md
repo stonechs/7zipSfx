@@ -9,7 +9,7 @@
 
 ## 2026-12-03 7-Zip SFX 压力测试集
 
-- 新增 `tests/sfx-pressure/Run-SfxPressure.ps1` 和无害测试 EXE 源码。自动生成 x86/x64、85 KiB 至 16.3 MiB 的 PE 样例，尾部含重复或伪随机 overlay；用 7-Zip BCJ2/LZMA 归档、拼接 SFX、无前台交互运行，并核对启动 marker、原文件名、退出码和 TEMP 清理。
+- 新增 `tests/sfx-pressure/Run-SfxPressure.ps1` 和无害测试 EXE 源码。自动生成 x86/x64、83.5 KiB 至 16.1 MiB 的 PE 样例，尾部含重复或伪随机 overlay；用 7-Zip BCJ2/LZMA 归档、拼接 SFX、无前台交互运行，并核对启动 marker、原文件名、退出码和 TEMP 清理。
 - 负向覆盖 LZMA2、Copy、BCJ+LZMA、BZip2、多文件、非 EXE 文件名、无效 7z 版本和无归档；确认不支持的包返回 65/68/81 对应码，子程序未运行且 TEMP 无残留。
 - 每个 SFX 进程设 60 秒超时。2026-12-03 最终版运行 15/15 通过，含 16 MiB 随机和重复数据；结果 CSV 在 `build/sfx-pressure/20261203-170827/results.csv`。
 - 命令：`pwsh -NoProfile -File .\tests\sfx-pressure\Run-SfxPressure.ps1`。结果和临时测试包写入忽略目录 `build/sfx-pressure/<时间戳>/`。
