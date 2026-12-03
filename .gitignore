@@ -1,0 +1,20 @@
+# Generated builds and test artifacts
+/build/*
+!/build/*.ps1
+/dist/
+/4test/
+/work/
+
+# Compiled and temporary files
+*.exe
+*.dll
+*.obj
+*.lib
+*.exp
+*.map
+*.pdb
+*.ilk
+*.log
+*.tmp
+/debugger.obj
+/System.Management.Automation.Internal.Host.InternalHost
