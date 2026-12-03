@@ -207,4 +207,3 @@ $results | Export-Csv -LiteralPath $csv -NoTypeInformation -Encoding utf8
 $results | Format-Table Name, FileBytes, ArchiveBytes, ExpectedExit, ActualExit, TimedOut, Marker, NameMatches, TempResidual, Passed -AutoSize
 Write-Output "Results: $csv"
 if (($results | Where-Object { -not $_.Passed }).Count) { throw 'One or more SFX pressure cases failed.' }
-
