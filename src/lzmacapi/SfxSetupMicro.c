@@ -1,4 +1,4 @@
-/* Single executable SFX, based on Igor Pavlov's public-domain SfxSetup.c. */
+/* 单文件自解压启动 stub，基于 Igor Pavlov 的公有领域 SfxSetup.c。 */
 #include "7z.h"
 #include "7zCrc.h"
 #include "7zFile.h"
@@ -7,6 +7,7 @@
 #include <stdlib.h>
 
 #ifndef SFX_NO_CRC
+/* 非极简构建：扫描文件头，并用 StartHeader CRC 确认 7z 起点。 */
 static Bool SeekArchive(CSzFile *file)
 {
   Byte buffer[4096];
@@ -39,6 +40,7 @@ static Bool SeekArchive(CSzFile *file)
   return False;
 }
 #else
+/* 极简构建省掉 CRC：在 stub 后的 overlay 中寻找 7z 签名。 */
 static SRes ExtractOverlay(const Byte *view, size_t size, Byte **out, size_t *outSize,
     uint16_t *fileName, size_t nameCapacity, size_t *fileNameSize)
 {
@@ -65,6 +67,7 @@ static SRes ExtractOverlay(const Byte *view, size_t size, Byte **out, size_t *ou
 
 static Bool CreateTempDir(WCHAR *path)
 {
+  /* 使用 TEMP 下带进程/计时信息的短目录名，避免多个实例互相覆盖。 */
   DWORD len = GetTempPathW(MAX_PATH, path);
   DWORD id = GetTickCount() ^ (GetCurrentProcessId() << 16);
   unsigned attempt;
@@ -88,6 +91,7 @@ static Bool CreateTempDir(WCHAR *path)
 
 static int RunExe(WCHAR *path)
 {
+  /* 用 ShellExecute 启动解压出的程序并等待结束，返回子进程退出码。 */
   SHELLEXECUTEINFOW launch = {0};
   DWORD code = 1;
   launch.cbSize = sizeof(launch);
@@ -118,6 +122,7 @@ int APIENTRY WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR command, int 
   size_t size, exe_name_size;
   int code = 1;
   SRes result;
+  /* 打开当前 SFX 自身；7z 数据以 overlay 形式附加在同一个文件后面。 */
   DWORD len = GetModuleFileNameW(NULL, path, MAX_PATH);
   if (len == 0 || len >= MAX_PATH || InFile_OpenW(&archive, path))
     return code;
@@ -128,6 +133,7 @@ int APIENTRY WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR command, int 
       File_GetLength(&archive, &fileSize) || (UInt64)offset >= fileSize ||
       fileSize > (1u << 30))
 #else
+  /* 映射整个 EXE，解码器从签名位置读取附加的 7z 数据。 */
   if (File_GetLength(&archive, &fileSize) || !fileSize || fileSize > (1u << 30))
 #endif
     goto cleanup;
@@ -154,6 +160,7 @@ int APIENTRY WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR command, int 
   {
     CSzFile output;
     size_t dirLen = wcslen(path);
+    /* 文件名来自 7z FilesInfo/Name；解析器已限制为不含路径分隔符的 .exe。 */
     if (exe_name_size && dirLen + exe_name_size + 1 < MAX_PATH)
     {
       path[dirLen] = L'\\';
@@ -174,6 +181,7 @@ int APIENTRY WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR command, int 
     RemoveDirectoryW(path);
   }
 cleanup:
+  /* 成功或失败都释放输出缓冲、映射句柄和当前 SFX 的文件句柄。 */
   free(buffer);
   if (mapping)
     CloseHandle(mapping);
