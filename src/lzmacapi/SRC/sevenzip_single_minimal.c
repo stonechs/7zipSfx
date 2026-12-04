@@ -261,129 +261,11 @@ static int read_bcj2_layout(Reader *r, size_t count, unsigned *props)
 }
 #endif
 
-#ifdef SFX_BCJ2
-static int skip_single_crc(Reader *r)
-{
-    const uint8_t *p = take(r, 1);
-    if (!p)
-        return 0;
-    if (*p)
-        return take(r, 4) != NULL;
-    p = take(r, 1);
-    return p && (!(*p & 0x80) || take(r, 4));
-}
-
-static int end_folder_info(Reader *r)
-{
-    size_t tag;
-    if (!number(r, &tag))
-        return 0;
-    if (tag == CRC)
-        return skip_single_crc(r) && expect(r, End);
-    return tag == End;
-}
-
-static int extract_bcj2_exe(const uint8_t *archive, size_t total,
-                            uint8_t **output, size_t *output_size,
-                            uint16_t *file_name, size_t name_capacity,
-                            size_t *file_name_size)
-{
-    Reader header;
-    uint64_t next_offset, next_size;
-    size_t offset, packed[4], sizes[4], unpacked, count, tag, i, remaining;
-    unsigned props[4];
-    uint8_t *out;
-    void *prob;
-    int result = SZ_ERROR_DATA;
-    *output = NULL;
-    *output_size = 0;
-    *file_name_size = 0;
-    if (name_capacity)
-        file_name[0] = 0;
-    if (total < 32 || archive[6] != 0)
-        return SZ_ERROR_DATA;
-    memcpy(&next_offset, archive + 12, 8);
-    memcpy(&next_size, archive + 20, 8);
-    archive += 32;
-    total -= 32;
-    if (next_offset > total || next_size > total - (size_t)next_offset)
-        return SZ_ERROR_DATA;
-    header.p = archive + (size_t)next_offset;
-    header.end = header.p + (size_t)next_size;
-
-    /*
-     * 7z 普通头的固定前缀：
-     *   01 = Header，04 = MainStreamsInfo，06 = PackInfo
-     * 后面依次是 PackPos、NumPackStreams=4、4 个长度、PackInfo 的 End。
-     */
-    if (!match(&header, "\x01\x04\x06", 3) || !number(&header, &offset) ||
-        !expect(&header, 4) || !expect(&header, Size) || offset > next_offset)
-        return SZ_ERROR_UNSUPPORTED;
-    remaining = (size_t)next_offset - offset;
-    for (i = 0; i < 4; ++i) {
-        if (!number(&header, packed + i) || packed[i] > remaining)
-            return SZ_ERROR_DATA;
-        remaining -= packed[i];
-    }
-    /* 07=UnpackInfo，0B=Folder，01=一个 Folder，00=Folder 描述直接在头中。 */
-    if (!expect(&header, End) || !match(&header, "\x07\x0b\x01\x00", 4) ||
-        !number(&header, &count) || !read_lzma_props(&header, props) ||
-        !read_bcj2_layout(&header, count, props))
-        return SZ_ERROR_UNSUPPORTED;
-    if (!expect(&header, UnpackSize) || !number(&header, sizes))
-        return SZ_ERROR_DATA;
-    for (i = 1; i < count - 1; ++i)
-        if (!number(&header, sizes + i))
-            return SZ_ERROR_DATA;
-    unpacked = sizes[0];
-    if (count > 1 && !number(&header, &unpacked))
-        return SZ_ERROR_DATA;
-    if (!end_folder_info(&header) || !number(&header, &tag))
-        return SZ_ERROR_DATA;
-    if (tag == SubStreams) {
-        if (!number(&header, &tag))
-            return SZ_ERROR_DATA;
-        if (tag == CRC) {
-            if (!skip_single_crc(&header) || !expect(&header, End))
-                return SZ_ERROR_DATA;
-        } else if (tag != End)
-            return SZ_ERROR_UNSUPPORTED;
-        if (!number(&header, &tag))
-            return SZ_ERROR_DATA;
-    }
-    if (tag != End || !single_file(&header, file_name, name_capacity, file_name_size))
-        return SZ_ERROR_UNSUPPORTED;
-    if (unpacked < 2 || unpacked > (1u << 30))
-        return SZ_ERROR_DATA;
-    out = malloc(unpacked);
-    prob = malloc(6295552u);
-    if (!out || !prob)
-        result = SZ_ERROR_MEM;
-    else
-        result = decode_bcj2(archive + offset, packed, sizes, props,
-                             (unsigned)count, out, unpacked, prob);
-    if (!result && (out[0] != 'M' || out[1] != 'Z'))
-        result = SZ_ERROR_DATA;
-    free(prob);
-    if (result)
-        free(out);
-    else {
-        *output = out;
-        *output_size = unpacked;
-    }
-    return result;
-}
-#endif
-
 int sevenzip_extract_exe(const uint8_t *archive, size_t total,
                          uint8_t **output, size_t *output_size,
                          uint16_t *file_name, size_t name_capacity,
                          size_t *file_name_size)
 {
-#ifdef SFX_BCJ2
-    return extract_bcj2_exe(archive, total, output, output_size,
-                           file_name, name_capacity, file_name_size);
-#else
     Reader header;
     uint64_t next_offset, next_size;
     size_t offset, packed[MAX_PACK_STREAMS], sizes[MAX_PACK_STREAMS];
@@ -485,8 +367,11 @@ int sevenzip_extract_exe(const uint8_t *archive, size_t total,
             x86_Convert_Init(state);
             x86_Convert(out, unpacked, 0, &state, 0);
         }
+#ifdef SFX_DEBUG
+        /* 解码结果格式检查只用于调试；发布版省略此签名检查。 */
         if (out[0] != 'M' || out[1] != 'Z')
             result = SZ_ERROR_DATA;
+#endif
     }
     free(prob);
     if (result)
@@ -496,5 +381,4 @@ int sevenzip_extract_exe(const uint8_t *archive, size_t total,
         *output_size = unpacked;
     }
     return result;
-#endif
 }

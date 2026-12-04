@@ -10,8 +10,9 @@ $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10'
 $sdkInclude = Join-Path $sdk "Include\$SdkVersion"
 $sdkLib = Join-Path $sdk "Lib\$SdkVersion\um\x86"
 $baseline = Join-Path $PSScriptRoot 'sfxsetup-crinkler-o1-32m'
-$build = Join-Path $PSScriptRoot 'sfxsetup-micro-crinkler-minimal-bcj2'
-$output = Join-Path $root 'dist\SfxSetup-x86-micro-lzma-bcj2-minimal-crinkler-o1-32m.exe'
+$variant = 'bcj-bcj2-args'
+$build = Join-Path $PSScriptRoot "sfxsetup-micro-crinkler-minimal-$variant"
+$output = Join-Path $root "dist\SfxSetup-x86-micro-lzma-$variant-minimal-crinkler-o1-32m.exe"
 New-Item -ItemType Directory -Force $build, (Split-Path $output) | Out-Null
 
 $flags = @('--target=i686-pc-windows-msvc', '/nologo', '/c', '/O1', '/clang:-Oz',

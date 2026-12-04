@@ -1,5 +1,5 @@
 param(
-    [string]$Sfx = (Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'dist\SfxSetup-x86-micro-lzma-bcj2-minimal-crinkler-o1-32m.exe'),
+    [string]$Sfx = (Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'dist\SfxSetup-x86-micro-lzma-bcj-bcj2-args-minimal-crinkler-o1-32m.exe'),
     [string]$SevenZip = 'C:\Program Files\7-Zip\7z.exe',
     [string]$ClangCl = 'clang-cl',
     [string]$Work = (Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'build\sfx-pressure')
@@ -94,6 +94,7 @@ Add-Overlay $x64File (64KB) $false
 
 $cases = @(
     @{ Name='tiny-x86-lzma64k'; File='child-x86.exe'; Method=@('-m0=BCJ2','-m1=LZMA:d=64k'); Exit=23; Marker=$true },
+    @{ Name='x86-bcj-lzma'; File='child-x86.exe'; Method=@('-m0=BCJ','-m1=LZMA:d=64k'); Exit=23; Marker=$true },
     @{ Name='x86-repeat-256k'; File='repeat-256k.exe'; Method=@('-m0=BCJ2','-m1=LZMA:d=1m'); Exit=23; Marker=$true },
     @{ Name='x86-random-1m'; File='random-1m.exe'; Method=@('-m0=BCJ2','-m1=LZMA:d=4m'); Exit=23; Marker=$true },
     @{ Name='x86-repeat-2m'; File='repeat-2m.exe'; Method=@('-m0=BCJ2','-m1=LZMA:d=4m'); Exit=23; Marker=$true },
@@ -161,7 +162,6 @@ function Make-NegativeArchive([string]$Name, [string[]]$Files, [string[]]$Method
 
 Make-NegativeArchive 'reject-lzma2' @('child-x86.exe') @('-m0=LZMA2')
 Make-NegativeArchive 'reject-copy' @('child-x86.exe') @('-m0=Copy')
-Make-NegativeArchive 'reject-bcj-lzma' @('child-x86.exe') @('-m0=BCJ','-m1=LZMA')
 Make-NegativeArchive 'reject-multiple-files' @('child-x86.exe','child-x64.exe') @('-m0=BCJ2','-m1=LZMA')
 $txtFolder = Join-Path $runRoot 'reject-non-exe-name'
 New-Item -ItemType Directory -Force $txtFolder | Out-Null

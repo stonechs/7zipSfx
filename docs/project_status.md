@@ -1,5 +1,14 @@
 # 7-Zip SfxSetup 构建状态
 
+## 2026-12-03 参数转发与 BCJ/BCJ2 正式版
+
+- `CreateTempDir` 使用 `GetTempFileNameW` 生成独占临时名，删除空文件后创建同名目录，移除 PID/计时值格式化和重试循环。
+- `RunExe` 从 `GetCommandLineW` 跳过 SFX 路径，并把其余命令行文本传给 `ShellExecuteExW.lpParameters`；一个引号状态扫描循环同时处理带引号和未加引号的 SFX 路径。
+- 统一 7z 解析路径按 packed stream 数区分单流 BCJ + LZMA 和四流 BCJ2 + LZMA；移除旧的 BCJ2 专用重复解析器。
+- 构建命令：`pwsh -NoProfile -File .\build\build-sfxsetup-micro-crinkler-minimal.ps1`。工具链为 clang-cl 23.1.5 `-O1 -Oz`、Crinkler 3.1 `/COMPMODE:SLOW /HASHSIZE:32`。x86 输出 `dist/SfxSetup-x86-micro-lzma-bcj-bcj2-args-minimal-crinkler-o1-32m.exe`，4,392 B（含 16 B 尾部填充）；链接代码 6,355 B、数据 138 B。
+- 验证：压力集 15/15 通过，包含 BCJ + LZMA、BCJ2 大小样例、x64 目标以及负向归档；自定义参数测试确认带空格路径和无空格路径均完整转发含空格、空参数的命令行，子程序退出码 29 原样返回，TEMP 无残留。最新压力结果 CSV：`build/sfx-pressure/20261203-214503/results.csv`。
+- 可复跑：`pwsh -NoProfile -File .\tests\sfx-pressure\Run-SfxPressure.ps1` 与 `pwsh -NoProfile -File .\tests\sfx-pressure\Run-ArgumentForwarding.ps1`。
+
 ## 2026-12-03 单文件 BCJ2 专用精简版
 
 - 按当前 7-Zip 输出收窄为单文件 BCJ2 路径：仅接收已验证的两种 BCJ2 coder 布局；读取 `FilesInfo/Name`，只接受安全 basename 且扩展名为 `.exe`，解压后沿用归档文件名启动。删除命令行参数转发。

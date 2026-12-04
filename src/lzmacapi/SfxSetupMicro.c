@@ -67,26 +67,13 @@ static SRes ExtractOverlay(const Byte *view, size_t size, Byte **out, size_t *ou
 
 static Bool CreateTempDir(WCHAR *path)
 {
-  /* 使用 TEMP 下带进程/计时信息的短目录名，避免多个实例互相覆盖。 */
-  DWORD len = GetTempPathW(MAX_PATH, path);
-  DWORD id = GetTickCount() ^ (GetCurrentProcessId() << 16);
-  unsigned attempt;
-  if (len == 0 || len > MAX_PATH - 24)
+  WCHAR temp[MAX_PATH];
+  DWORD len = GetTempPathW(MAX_PATH, temp);
+  /* GetTempFileNameW 原子占用一个唯一名字；删除临时文件后将其改作目录。 */
+  if (len == 0 || len >= MAX_PATH ||
+      !GetTempFileNameW(temp, L"7z", 0, path) || !DeleteFileW(path))
     return False;
-  path[len++] = L'7';
-  path[len++] = L'z';
-  path[len + 8] = 0;
-  for (attempt = 0; attempt < 100; ++attempt, ++id)
-  {
-    unsigned i;
-    for (i = 0; i < 8; ++i)
-      path[len + i] = L"0123456789abcdef"[(id >> (28 - i * 4)) & 15];
-    if (CreateDirectoryW(path, NULL))
-      return True;
-    if (GetLastError() != ERROR_ALREADY_EXISTS)
-      break;
-  }
-  return False;
+  return CreateDirectoryW(path, NULL) ? True : False;
 }
 
 static int RunExe(WCHAR *path)
@@ -97,6 +84,17 @@ static int RunExe(WCHAR *path)
   launch.cbSize = sizeof(launch);
   launch.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_DDEWAIT;
   launch.lpFile = path;
+  {
+    WCHAR *args = GetCommandLineW();
+    WCHAR quote = *args == L'"' ? *args++ : 0;
+    while (*args && (quote ? *args != quote : *args != L' ' && *args != L'\t'))
+      ++args;
+    if (quote && *args)
+      ++args;
+    while (*args == L' ' || *args == L'\t')
+      ++args;
+    launch.lpParameters = *args ? args : NULL;
+  }
   launch.nShow = SW_SHOWNORMAL;
   if (ShellExecuteExW(&launch) && launch.hProcess)
   {
