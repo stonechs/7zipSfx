@@ -1,7 +1,9 @@
 param(
     [string]$Msvc = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\BuildTools\VC\Tools\MSVC\14.44.35207",
     [string]$SdkVersion = '10.0.26100.0',
-    [switch]$Bcj2
+    [switch]$Bcj2,
+    [switch]$DebugChecks,
+    [switch]$CrcBitmap
 )
 $ErrorActionPreference = 'Stop'
 $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10'
@@ -9,9 +11,11 @@ $root = Split-Path $PSScriptRoot
 $source = Join-Path $root 'src\lzmacapi'
 $variant = if ($Bcj2) { 'bcj2' } else { 'bcj' }
 $buildSuffix = if ($Bcj2) { '-bcj2' } else { '' }
-$build = Join-Path $PSScriptRoot "sfxsetup-micro-minimal$buildSuffix"
+$debugSuffix = if ($DebugChecks) { '-debugchecks' } else { '' }
+$crcBitmapSuffix = if ($CrcBitmap) { '-crcbitmap' } else { '' }
+$build = Join-Path $PSScriptRoot "sfxsetup-micro-minimal-fixed-offset$buildSuffix$debugSuffix$crcBitmapSuffix"
 $baseline = Join-Path $PSScriptRoot 'sfxsetup-crinkler-o1-32m'
-$output = Join-Path $root "dist\SfxSetup-x86-micro-lzma-$variant-minimal.exe"
+$output = Join-Path $root "dist\SfxSetup-x86-micro-lzma-$variant-minimal-fixed-offset$debugSuffix$crcBitmapSuffix.exe"
 $map = Join-Path $build "SfxSetup-x86-micro-lzma-$variant-minimal.map"
 New-Item -ItemType Directory -Force $build | Out-Null
 $flags = @('--target=i686-pc-windows-msvc', '/nologo', '/c', '/O1', '/clang:-Oz', '/GS-', '/Zl', '/Gy',
@@ -20,6 +24,12 @@ $flags = @('--target=i686-pc-windows-msvc', '/nologo', '/c', '/O1', '/clang:-Oz'
     "/imsvc$sdk\Include\$SdkVersion\shared", "/imsvc$sdk\Include\$SdkVersion\um")
 if ($Bcj2) {
     $flags += '/DSFX_BCJ2'
+}
+if ($DebugChecks) {
+    $flags += '/DSFX_DEBUG'
+}
+if ($CrcBitmap) {
+    $flags += '/DSFX_CRC_BITMAP'
 }
 $objects = foreach ($unit in @('SfxSetupMicro', 'SRC\sevenzip_single_minimal')) {
     $object = Join-Path $build ((Split-Path -Leaf $unit) + '.obj')
@@ -31,7 +41,7 @@ $decoder = Join-Path $build 'lzma_static_x86.obj'
 & nasm -f win32 -O9 (Join-Path $source 'SRC\lzma_static_x86.asm') -o $decoder
 if ($LASTEXITCODE) { throw 'NASM failed' }
 $objects += $decoder
-foreach ($unit in @('7zFile', 'Bra86', 'SfxEntry')) {
+foreach ($unit in @('Bra86', 'SfxEntry')) {
     $objects += Join-Path $baseline "$unit.obj"
 }
 if ($Bcj2) {

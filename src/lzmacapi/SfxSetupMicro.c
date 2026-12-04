@@ -1,14 +1,13 @@
 /* 单文件自解压启动 stub，基于 Igor Pavlov 的公有领域 SfxSetup.c。 */
 #include "7z.h"
 #include "7zCrc.h"
-#include "7zFile.h"
 #include "CpuArch.h"
 #include "SRC/sevenzip_single.h"
 #include <stdlib.h>
 
 #ifndef SFX_NO_CRC
 /* 非极简构建：扫描文件头，并用 StartHeader CRC 确认 7z 起点。 */
-static Bool SeekArchive(CSzFile *file)
+static Bool SeekArchive(HANDLE file, Int64 *archiveOffset)
 {
   Byte buffer[4096];
   size_t carry = 0;
@@ -17,8 +16,11 @@ static Bool SeekArchive(CSzFile *file)
   {
     size_t count = sizeof(buffer) - carry;
     size_t i, scan;
-    if (File_Read(file, buffer + carry, &count) || count == 0)
+    DWORD bytesRead = 0;
+    if (!ReadFile(file, buffer + carry, (DWORD)count, &bytesRead, NULL) ||
+        bytesRead == 0)
       break;
+    count = bytesRead;
     count += carry;
     if (count < k7zStartHeaderSize)
       break;
@@ -30,7 +32,8 @@ static Bool SeekArchive(CSzFile *file)
           CrcCalc(p + 12, 20) == GetUi32(p + 8))
       {
         base += i;
-        return File_Seek(file, &base, SZ_SEEK_SET) == 0;
+        *archiveOffset = base;
+        return True;
       }
     }
     base += scan;
@@ -53,7 +56,8 @@ static SRes ExtractOverlay(const Byte *view, size_t size, Byte **out, size_t *ou
     limit = 1u << 22;
   for (i = 0; i <= limit; ++i)
   {
-    if (view[i] == '7' && memcmp(view + i, "7z\xbc\xaf\x27\x1c", k7zSignatureSize) == 0)
+    if (view[i] == '7' && view[i + 1] == 'z' && view[i + 2] == 0xBC &&
+        view[i + 3] == 0xAF && view[i + 4] == 0x27 && view[i + 5] == 0x1C)
     {
       result = sevenzip_extract_exe(view + i, size - i, out, outSize,
           fileName, nameCapacity, fileNameSize);
@@ -76,6 +80,19 @@ static Bool CreateTempDir(WCHAR *path)
   return CreateDirectoryW(path, NULL) ? True : False;
 }
 
+static WCHAR *GetSfxParameters(void)
+{
+  WCHAR *args = GetCommandLineW();
+  WCHAR quote = *args == L'"' ? *args++ : 0;
+  while (*args && (quote ? *args != quote : *args != L' ' && *args != L'\t'))
+    ++args;
+  if (quote && *args)
+    ++args;
+  while (*args == L' ' || *args == L'\t')
+    ++args;
+  return *args ? args : NULL;
+}
+
 static int RunExe(WCHAR *path)
 {
   /* 用 ShellExecute 启动解压出的程序并等待结束，返回子进程退出码。 */
@@ -84,17 +101,7 @@ static int RunExe(WCHAR *path)
   launch.cbSize = sizeof(launch);
   launch.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_DDEWAIT;
   launch.lpFile = path;
-  {
-    WCHAR *args = GetCommandLineW();
-    WCHAR quote = *args == L'"' ? *args++ : 0;
-    while (*args && (quote ? *args != quote : *args != L' ' && *args != L'\t'))
-      ++args;
-    if (quote && *args)
-      ++args;
-    while (*args == L' ' || *args == L'\t')
-      ++args;
-    launch.lpParameters = *args ? args : NULL;
-  }
+  launch.lpParameters = GetSfxParameters();
   launch.nShow = SW_SHOWNORMAL;
   if (ShellExecuteExW(&launch) && launch.hProcess)
   {
@@ -109,33 +116,37 @@ int APIENTRY WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR command, int 
 {
   WCHAR path[MAX_PATH];
   uint16_t exe_name[MAX_PATH];
-  CSzFile archive;
+  HANDLE file;
   HANDLE mapping = NULL;
   const Byte *view = NULL;
 #ifndef SFX_NO_CRC
   Int64 offset = 0;
 #endif
-  UInt64 fileSize;
+  DWORD fileSize;
   Byte *buffer = NULL;
   size_t size, exe_name_size;
   int code = 1;
   SRes result;
   /* 打开当前 SFX 自身；7z 数据以 overlay 形式附加在同一个文件后面。 */
   DWORD len = GetModuleFileNameW(NULL, path, MAX_PATH);
-  if (len == 0 || len >= MAX_PATH || InFile_OpenW(&archive, path))
+  if (len == 0 || len >= MAX_PATH)
+    return code;
+  file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL,
+      OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+  if (file == INVALID_HANDLE_VALUE)
     return code;
   code = 2;
+  /* 本 SFX 限制在 1 GiB 内，直接取 GetFileSize 的低 32 位即可。 */
+  fileSize = GetFileSize(file, NULL);
+  if (fileSize == INVALID_FILE_SIZE || !fileSize || fileSize > (1u << 30))
+    goto cleanup;
 #ifndef SFX_NO_CRC
   CrcGenerateTable();
-  if (!SeekArchive(&archive) || File_Seek(&archive, &offset, SZ_SEEK_CUR) ||
-      File_GetLength(&archive, &fileSize) || (UInt64)offset >= fileSize ||
-      fileSize > (1u << 30))
-#else
-  /* 映射整个 EXE，解码器从签名位置读取附加的 7z 数据。 */
-  if (File_GetLength(&archive, &fileSize) || !fileSize || fileSize > (1u << 30))
-#endif
+  if (!SeekArchive(file, &offset) || (UInt64)offset >= fileSize)
     goto cleanup;
-  mapping = CreateFileMappingW(archive.handle, NULL, PAGE_READONLY, 0, 0, NULL);
+#endif
+  /* 映射整个 EXE，解码器从签名位置读取附加的 7z 数据。 */
+  mapping = CreateFileMappingW(file, NULL, PAGE_READONLY, 0, 0, NULL);
   if (!mapping)
     goto cleanup;
   view = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0);
@@ -156,21 +167,22 @@ int APIENTRY WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR command, int 
   code = 4;
   if (CreateTempDir(path))
   {
-    CSzFile output;
+    HANDLE output;
     size_t dirLen = wcslen(path);
     /* 文件名来自 7z FilesInfo/Name；解析器已限制为不含路径分隔符的 .exe。 */
     if (exe_name_size && dirLen + exe_name_size + 1 < MAX_PATH)
     {
       path[dirLen] = L'\\';
       memcpy(path + dirLen + 1, exe_name, (exe_name_size + 1) * sizeof(WCHAR));
-      output.handle = CreateFileW(path, GENERIC_WRITE, 0, NULL,
+      output = CreateFileW(path, GENERIC_WRITE, 0, NULL,
           CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
-      if (output.handle != INVALID_HANDLE_VALUE)
+      if (output != INVALID_HANDLE_VALUE)
       {
-        size_t written = size;
-        WRes writeResult = File_Write(&output, buffer, &written);
-        WRes closeResult = File_Close(&output);
-        if (!writeResult && !closeResult && written == size)
+        DWORD written = 0;
+        BOOL writeResult = size <= MAXDWORD && WriteFile(output, buffer, (DWORD)size,
+            &written, NULL);
+        CloseHandle(output);
+        if (writeResult && written == size)
           code = RunExe(path);
         DeleteFileW(path);
       }
@@ -183,6 +195,6 @@ cleanup:
   free(buffer);
   if (mapping)
     CloseHandle(mapping);
-  File_Close(&archive);
+  CloseHandle(file);
   return code;
 }

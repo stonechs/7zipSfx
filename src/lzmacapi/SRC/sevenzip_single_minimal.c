@@ -1,263 +1,181 @@
-/* 有边界检查的精简 7z 头读取器；只实现本 SFX 需要的固定布局。 */
+/* 固定为单文件、普通 7z Header 的 BCJ / BCJ2 SFX 解码入口。 */
 #include "sevenzip_single.h"
 #include "Bra.h"
 #ifdef SFX_BCJ2
 #include "Bcj2.h"
-#define MAX_PACK_STREAMS 4
+#define STREAMS_MAX 4
 #else
-#define MAX_PACK_STREAMS 1
+#define STREAMS_MAX 1
 #endif
 #include <stdlib.h>
 #include <string.h>
 
-/* 这些序号就是 7z 的 NID 属性编号：Name=0x11，End=0。 */
-enum { End, Header, ArchiveProperties, AdditionalStreams, MainStreams,
-       Files, Pack, Unpack, SubStreams, Size, CRC, Folder, UnpackSize,
-       NumUnpackStream, EmptyStream, EmptyFile, Anti, Name };
-
-typedef struct {
-    const uint8_t *p, *end;
-} Reader;
+#ifdef SFX_DEBUG
+#define SFX_CHECK(condition, error) do { if (!(condition)) return (error); } while (0)
+#else
+#define SFX_CHECK(condition, error) ((void)0)
+#endif
+#ifdef SFX_TRACE
+int sfx_parser_stage;
+size_t sfx_parser_offset;
+#endif
 
 extern int __cdecl lzma_static_x86_run(const uint8_t *, uint8_t *, void *,
     size_t, unsigned, unsigned, unsigned, const uint8_t *, uint8_t *);
 
-static const uint8_t *take(Reader *r, size_t len)
+static uint64_t le64(const uint8_t *p)
 {
-    const uint8_t *p = r->p;
-    if (len > (size_t)(r->end - p))
-        return NULL;
-    r->p += len;
-    return p;
+    uint64_t v;
+    memcpy(&v, p, 8);
+    return v;
 }
 
-/*
- * 读取 7z 变长 UINT64。首字节的高位个数表示后续字节数；
- * 本 x86 版只接受 size_t 可表示的值，并拒绝非零高位溢出。
- */
-static int number(Reader *r, size_t *value)
+static uint32_t le32(const uint8_t *p)
 {
-    const uint8_t *p = take(r, 1);
-    unsigned first, mask = 128, shift = 0;
-    size_t n = 0;
-    if (!p)
-        return 0;
-    first = *p;
-    while (first & mask) {
-        p = take(r, 1);
-        if (!p || (shift >= 32 && *p))
-            return 0;
-        if (shift < 32)
-            n |= (size_t)*p << shift;
-        shift += 8;
-        mask >>= 1;
+    uint32_t v;
+    memcpy(&v, p, 4);
+    return v;
+}
+
+/* 按当前 x86 EXE 单文件档限制读取 32 位值；归档至少再有 4 字节可读。 */
+static int var32(const uint8_t **p, const uint8_t *file_end, size_t *value)
+{
+    uint32_t raw;
+    unsigned first;
+    SFX_CHECK((size_t)(file_end - *p) >= 4, 0);
+    memcpy(&raw, *p, 4);
+    first = raw & 255;
+    if (!(first & 128)) {
+        *value = first;
+        ++*p;
+    } else if (!(first & 64)) {
+        *value = ((raw >> 8) & 255) | ((size_t)(first & 63) << 8);
+        *p += 2;
+    } else if (!(first & 32)) {
+        *value = ((raw >> 8) & 65535) | ((size_t)(first & 31) << 16);
+        *p += 3;
+    } else if (!(first & 16)) {
+        *value = (raw >> 8) | ((size_t)(first & 15) << 24);
+        *p += 4;
+    } else {
+        SFX_CHECK(!(first & 16), 0);
+        *value = (raw >> 8) | ((size_t)(first & 15) << 24);
+        *p += 4;
     }
-    first &= mask ? mask - 1 : 0;
-    if (shift < 32)
-        n |= (size_t)first << shift;
-    else if (first)
-        return 0;
-    *value = n;
     return 1;
 }
 
-static int expect(Reader *r, size_t wanted)
+/* CRC 只跳过；tag 和 End 固定紧邻本字段。 */
+static int crc_end(const uint8_t **p, const uint8_t *end,
+                   unsigned streams, int *has_crc)
 {
-    size_t value;
-    return number(r, &value) && value == wanted;
-}
-
-static int match(Reader *r, const char *bytes, size_t len)
-{
-    const uint8_t *p = take(r, len);
-    return p && !memcmp(p, bytes, len);
-}
-
-/* 返回 -1 表示截断，0 表示没有 CRC，1 表示已跳过 CRC。 */
-static int skip_crc(Reader *r, int count)
-{
-    const uint8_t *flag = take(r, 1);
-    if (!flag)
-        return -1;
-    if (!count)
-        return 0;
-    if (!*flag) {
-        flag = take(r, 1);
-        if (!flag)
-            return -1;
-        /* AllAreDefined=0 后跟位图；每条流占一位，按高位到低位读取。 */
-        unsigned bits = *flag;
-        int present = 0;
-        for (; count; --count, bits <<= 1)
-            present += (bits >> 7) & 1;
-        count = present;
+    unsigned present = 0, bits;
+#ifdef SFX_CRC_BITMAP
+    unsigned i;
+#endif
+    SFX_CHECK(*p != end, 0);
+    if (*(*p)++ == 0) {
+        *has_crc = 0;
+        return 1;
     }
-    return take(r, (size_t)count * 4) ? count : -1;
-}
-
-static int end_with_crc(Reader *r, int count, int *has_crc)
-{
-    size_t tag;
-    if (!number(r, &tag))
-        return 0;
-    *has_crc = 0;
-    if (tag != CRC)
-        return tag == End;
-    *has_crc = skip_crc(r, count);
-    return *has_crc >= 0 && expect(r, End);
-}
-
-static int single_file(Reader *r, uint16_t *name, size_t capacity, size_t *name_size)
-{
-    size_t tag, length;
-    const uint8_t *p;
-    int found = 0;
-    *name_size = 0;
-    /* FilesInfo: 必须恰好一个文件。Name 数据为 External=0 + UTF-16LE。 */
-    if (!expect(r, Files) || !expect(r, 1))
-        return 0;
-    while (number(r, &tag)) {
-        if (tag == End)
-            return found && expect(r, End) && r->p == r->end;
-        if (tag == EmptyStream || tag == EmptyFile || tag == Anti ||
-            !number(r, &length) || !(p = take(r, length)))
-            return 0;
-        if (tag == Name) {
-            size_t units, i;
-            uint16_t c;
-            /* 拒绝外置名称、重复 Name、奇数字节长度；最后一个 UTF-16 单元须为 NUL。 */
-            if (found || length < 11 || p[0] != 0 || ((length - 1) & 1))
-                return 0;
-            units = (length - 1) / 2;
-            if (units > capacity || p[length - 2] || p[length - 1])
-                return 0;
-            memcpy(name, p + 1, length - 1);
-            --units;
-            if (units < 4)
-                return 0;
-            /* 只允许 basename，避免归档名称把输出重定向到临时目录之外。 */
-            for (i = 0; i < units; ++i)
-                if (!name[i] || name[i] == L'\\' || name[i] == L'/' || name[i] == L':')
-                    return 0;
-            c = name[units - 4]; if (c >= 'A' && c <= 'Z') c |= 32;
-            if (c != '.') return 0;
-            c = name[units - 3]; if (c >= 'A' && c <= 'Z') c |= 32;
-            if (c != 'e') return 0;
-            c = name[units - 2]; if (c >= 'A' && c <= 'Z') c |= 32;
-            if (c != 'x') return 0;
-            c = name[units - 1]; if (c >= 'A' && c <= 'Z') c |= 32;
-            if (c != 'e') return 0;
-            *name_size = units;
-            found = 1;
-        }
+    SFX_CHECK((*p)[-1] == 10 && *p != end, 0);
+    if (*(*p)++)
+        present = streams;
+    else {
+#ifdef SFX_CRC_BITMAP
+        SFX_CHECK(*p != end, 0);
+        bits = *(*p)++;
+        for (i = 0; i < streams; ++i, bits <<= 1)
+            present += bits >> 7;
+#else
+        SFX_CHECK(0, 0);
+        ++*p; /* 未启用位图时，仅为 Release 的约定布局越过位图字节。 */
+#endif
     }
-    return 0;
-}
-
-static int read_lzma_props(Reader *r, unsigned *props)
-{
-    const uint8_t *p;
-    /*
-     * 这 5 个固定字节描述一个简单 LZMA coder：
-     *   23       = ID 长度 3 + 有属性；简单 coder 默认 1 入 1 出
-     *   03 01 01 = LZMA 方法 ID（7z 按大端字节序列化，数值为 0x030101）
-     *   05       = 后面有 5 字节 LZMA 属性，下一段代码读取属性值
-     */
-    if (!match(r, "\x23\x03\x01\x01\x05", 5) || !(p = take(r, 5)) || *p >= 225)
-        return 0;
-    *props = *p;
+    SFX_CHECK(present <= (size_t)(end - *p) / 4, 0);
+    *p += present * 4;
+    SFX_CHECK(*p != end, 0);
+    bits = *(*p)++;
+    SFX_CHECK(bits == 0, 0);
+    *has_crc = 1;
     return 1;
 }
 
-static int decode_lzma(const uint8_t *in, size_t packed, uint8_t *out,
-                       size_t unpacked, unsigned props, void *prob)
+static int lzma_props(const uint8_t **p, const uint8_t *end, unsigned *prop)
 {
-    /* 7z LZMA 流前 5 字节是 range coder 初始化；其后才是压缩数据。 */
-    return packed >= 5 && !*in && lzma_static_x86_run(in, out, prob, unpacked,
-        props % 9, (props / 9) % 5, props / 45, in + packed, out);
+    /* 固定 LZMA1 coder ID/属性长度位于 +1..+4，属性字节位于 +5。 */
+    SFX_CHECK((size_t)(end - *p) >= 10 && le32(*p) == 0x01010323 &&
+              (*p)[4] == 5 && (*p)[5] < 225, 0);
+    *prop = (*p)[5];
+    *p += 10;
+    return 1;
+}
+
+static int lzma_decode(const uint8_t *in, size_t packed, uint8_t *out,
+                       size_t unpacked, unsigned prop, void *prob)
+{
+    SFX_CHECK(packed >= 5 && !*in, 0);
+    return lzma_static_x86_run(in, out, prob, unpacked,
+        prop % 9, (prop / 9) % 5, prop / 45, in + packed, out);
 }
 
 #ifdef SFX_BCJ2
-static int decode_bcj2(const uint8_t *data, const size_t *packed,
-                       const size_t *sizes, const unsigned *props,
-                       unsigned count, uint8_t *out, size_t total, void *prob)
+static int bcj2_decode_streams(const uint8_t *data, const size_t *packed,
+                              const size_t *sizes, const unsigned *props,
+                              unsigned coders, uint8_t *out, size_t total,
+                              void *prob)
 {
-    /* PackInfo 中四段数据按 main、CALL、JUMP、control 的固定顺序排列。 */
-    const uint8_t *stream[4];
-    const uint8_t *call_out, *jump_out, *control;
-    size_t i, main, calls, jumps, control_size;
+    const uint8_t *s1 = data + packed[0];
+    const uint8_t *s2 = s1 + packed[1];
+    const uint8_t *s3 = s2 + packed[2];
+    const uint8_t *call = s1, *jump = s2, *control = s3;
+    size_t main = coders == 4 ? sizes[2] : sizes[0];
+    size_t calls = coders == 4 ? sizes[1] : packed[1];
+    size_t jumps = coders == 4 ? sizes[0] : packed[2];
+    size_t control_size = coders == 4 ? packed[1] : packed[3];
     uint8_t *scratch = NULL, *main_out;
-    int res = SZ_ERROR_DATA;
-    stream[0] = data;
-    for (i = 1; i < 4; ++i)
-        stream[i] = stream[i - 1] + packed[i - 1];
-    /* 两种已验证布局：count=2 时仅 main 用 LZMA；count=4 时 CALL/JUMP 也用 LZMA。 */
-    main = sizes[count == 4 ? 2 : 0];
-    calls = count == 2 ? packed[1] : sizes[1];
-    jumps = count == 2 ? packed[2] : sizes[count == 4 ? 0 : 2];
-    control_size = packed[count == 4 ? 1 : 3];
-    if ((jumps | calls) & 3 || main > total || calls > total - main ||
-        jumps != total - main - calls || control_size < 5)
-        return res;
+    int result = SZ_OK;
+    SFX_CHECK(!((calls | jumps) & 3) && main <= total &&
+              calls <= total - main && jumps == total - main - calls &&
+              control_size >= 5, SZ_ERROR_DATA);
     main_out = out + calls + jumps;
-    if (!decode_lzma(data, packed[0], main_out, main, props[count == 4 ? 2 : 0], prob))
-        return res;
-    call_out = stream[1];
-    jump_out = stream[2];
-    control = stream[3];
-    if (count == 4) {
+    result = lzma_decode(data, packed[0], main_out, main,
+                         props[coders == 4 ? 2 : 0], prob);
+    SFX_CHECK(result, SZ_ERROR_DATA);
+    if (coders == 4) {
         scratch = malloc(calls + jumps ? calls + jumps : 1);
-        if (!scratch)
-            return SZ_ERROR_MEM;
-        if (!decode_lzma(stream[2], packed[2], scratch, calls, props[1], prob) ||
-            !decode_lzma(stream[3], packed[3], scratch + calls, jumps, props[0], prob))
+        SFX_CHECK(scratch != NULL, SZ_ERROR_MEM);
+        result = lzma_decode(s2, packed[2], scratch, calls, props[1], prob);
+#ifdef SFX_DEBUG
+        if (!result) {
+            result = SZ_ERROR_DATA;
             goto done;
-        call_out = scratch;
-        jump_out = scratch + calls;
-        control = stream[1];
+        }
+#endif
+        result = lzma_decode(s3, packed[3], scratch + calls, jumps, props[0], prob);
+#ifdef SFX_DEBUG
+        if (!result) {
+            result = SZ_ERROR_DATA;
+            goto done;
+        }
+#endif
+        call = scratch;
+        jump = scratch + calls;
+        control = s1;
+        control_size = packed[1];
     }
-    if (!*control)
-        res = Bcj2_Decode(main_out, main, call_out, calls, jump_out, jumps,
-                          control, control_size, out, total);
+    result = Bcj2_Decode(main_out, main, call, calls, jump, jumps,
+                         control, control_size, out, total);
+#ifdef SFX_DEBUG
+    if (result != SZ_OK)
+        goto done;
+#endif
+#ifndef SFX_DEBUG
+    result = SZ_OK;
+#endif
 done:
     free(scratch);
-    return res;
-}
-
-static int read_bcj2_layout(Reader *r, size_t count, unsigned *props)
-{
-    /*
-     * Folder 里的 BCJ2 coder 描述：
-     *   14             = 方法 ID 长度 4，非简单 coder（后面带流数量）
-     *   03 03 01 1B    = BCJ2 方法 ID 0x0303011B
-     *   04 01          = BCJ2 有 4 个输入流、1 个输出流
-     * 接下来是 Folder 的绑定对和打包流索引。两组数组是 7-Zip
-     * 已验证输出的完整连接布局签名，不是 BCJ2 压缩数据，也不代表通用拓扑。
-     * raw_bonds 对应 count=2（CALL/JUMP/control 直存）；auto_bonds 对应
-     * count=4（CALL/JUMP 另经 LZMA，control 直存）。
-     */
-    static const char auto_bonds[] = "\x05\x00\x04\x01\x03\x02\x02\x06\x01\x00";
-    static const char raw_bonds[] = "\x01\x00\x00\x02\x03\x04";
-    size_t i;
-    if (count != 2 && count != 4)
-        return 0;
-    for (i = 1; i < count - 1; ++i)
-        if (!read_lzma_props(r, props + i))
-            return 0;
-    if (!match(r, "\x14\x03\x03\x01\x1b\x04\x01", 7))
-        return 0;
-    /*
-     * 下面两个数组不是压缩流内容，而是 Folder 中编码器的连接描述。
-     * C 字符串里的每个 \xNN 是一个十六进制字节。raw_bonds 展开为
-     * 01 00 00 02 03 04：01 00 是 (InIndex=1, OutIndex=0) 绑定对，
-     * 00 02 03 04 是四个 packed stream 的索引。绑定对数量由总输出流数推得，
-     * 不单独写入。auto_bonds 的 05 00、04 01、03 02 是三个绑定对，
-     * 02 06 01 00 是四个 packed stream 的索引。数组含有 00，因此必须用
-     * 显式长度 match，不能用 strlen；这里整段匹配已验证布局，不构造任意编码器图。
-     */
-    if (count == 2)
-        return match(r, raw_bonds, sizeof(raw_bonds) - 1);
-    return match(r, auto_bonds, sizeof(auto_bonds) - 1);
+    return result;
 }
 #endif
 
@@ -266,119 +184,237 @@ int sevenzip_extract_exe(const uint8_t *archive, size_t total,
                          uint16_t *file_name, size_t name_capacity,
                          size_t *file_name_size)
 {
-    Reader header;
+    const uint8_t *p, *end, *file_end, *packed_data;
     uint64_t next_offset, next_size;
-    size_t offset, packed[MAX_PACK_STREAMS], sizes[MAX_PACK_STREAMS];
-    size_t unpacked, count, tag, num_packed, i, remaining;
-    int has_crc;
-    unsigned props[MAX_PACK_STREAMS];
+    size_t pack_pos, num_packed, packed[STREAMS_MAX] = {0};
+    size_t sizes[STREAMS_MAX] = {0}, unpacked, count, name_bytes, units, i;
+    unsigned prop[STREAMS_MAX] = {0};
+    int has_crc, result = SZ_ERROR_DATA, ok;
+    unsigned tag;
     uint8_t *out;
     void *prob;
-    int result = SZ_ERROR_DATA;
+
     *output = NULL;
-    *output_size = 0;
-    *file_name_size = 0;
+    *output_size = *file_name_size = 0;
+#ifdef SFX_TRACE
+    sfx_parser_stage = 1;
+#endif
     if (name_capacity)
         file_name[0] = 0;
-    if (total < 32 || archive[6] != 0)
-        return SZ_ERROR_DATA;
-    memcpy(&next_offset, archive + 12, 8);
-    memcpy(&next_size, archive + 20, 8);
-    archive += 32;
-    total -= 32;
-    if (next_offset > total || next_size > total - (size_t)next_offset)
-        return SZ_ERROR_DATA;
-    header.p = archive + (size_t)next_offset;
-    header.end = header.p + (size_t)next_size;
+    SFX_CHECK(total >= 32 && archive[6] == 0, SZ_ERROR_DATA);
+    file_end = archive + total;
+    next_offset = le64(archive + 12);
+    next_size = le64(archive + 20);
+    SFX_CHECK(next_offset <= total - 32 &&
+              next_size <= total - 32 - (size_t)next_offset, SZ_ERROR_DATA);
+    p = archive + 32 + (size_t)next_offset;
+    end = p + (size_t)next_size;
+#ifdef SFX_TRACE
+    sfx_parser_stage = 2;
+#endif
 
-    /* 普通 Header、MainStreamsInfo、PackInfo；Folder 中只接收单 Folder。 */
-    if (!match(&header, "\x01\x04\x06", 3) || !number(&header, &offset) ||
-        !number(&header, &num_packed) ||
-        (num_packed != 1 && num_packed != MAX_PACK_STREAMS) ||
-        !expect(&header, Size) || offset > next_offset)
+    /* Header/MainStreams/PackInfo/PackPos/NumPackStreams/Size。 */
+    SFX_CHECK((size_t)(end - p) >= 3 && p[0] == 1 && p[1] == 4 && p[2] == 6,
+              SZ_ERROR_UNSUPPORTED);
+    p += 3;
+    ok = var32(&p, file_end, &pack_pos);
+    SFX_CHECK(ok, SZ_ERROR_UNSUPPORTED);
+    ok = var32(&p, file_end, &num_packed);
+#ifdef SFX_BCJ2
+    SFX_CHECK(ok && (num_packed == 1 || num_packed == 4) && p != end &&
+              *p == 9 && pack_pos <= next_offset, SZ_ERROR_UNSUPPORTED);
+#else
+    if (num_packed != 1)
         return SZ_ERROR_UNSUPPORTED;
-    remaining = (size_t)next_offset - offset;
-    for (i = 0; i < num_packed; ++i) {
-        if (!number(&header, &packed[i]) || packed[i] > remaining)
-            return SZ_ERROR_DATA;
-        remaining -= packed[i];
+    SFX_CHECK(ok && p != end && *p == 9 && pack_pos <= next_offset,
+              SZ_ERROR_UNSUPPORTED);
+#endif
+    ++p;
+    {
+        size_t remaining = (size_t)next_offset - pack_pos;
+        for (i = 0; i < num_packed; ++i) {
+            ok = var32(&p, file_end, packed + i);
+            SFX_CHECK(ok && packed[i] <= remaining, SZ_ERROR_DATA);
+            remaining -= packed[i];
+        }
     }
-    /* 07=UnpackInfo，0B=Folder，01=Folder 数，00=内嵌 Folder。 */
-    if (!end_with_crc(&header, (int)num_packed, &has_crc) ||
-        !match(&header, "\x07\x0b\x01\x00", 4) ||
-        !number(&header, &count) || !read_lzma_props(&header, props))
-        return SZ_ERROR_UNSUPPORTED;
+#ifdef SFX_TRACE
+    sfx_parser_stage = 3;
+#endif
+    ok = crc_end(&p, end, (unsigned)num_packed, &has_crc);
+    SFX_CHECK(ok && p != end && *p == 7, SZ_ERROR_UNSUPPORTED); ++p;
+    SFX_CHECK(p != end && *p == 11, SZ_ERROR_UNSUPPORTED); ++p;
+    SFX_CHECK(p != end && *p == 1, SZ_ERROR_UNSUPPORTED); ++p;
+    SFX_CHECK(p != end && *p == 0, SZ_ERROR_UNSUPPORTED); ++p;
+    ok = var32(&p, file_end, &count);
+    SFX_CHECK(ok, SZ_ERROR_UNSUPPORTED);
+    ok = lzma_props(&p, end, prop);
+    SFX_CHECK(ok, SZ_ERROR_UNSUPPORTED);
+#ifdef SFX_TRACE
+    sfx_parser_stage = 4;
+#endif
+
 #ifdef SFX_BCJ2
     if (num_packed == 4) {
-        if (!read_bcj2_layout(&header, count, props))
-            return SZ_ERROR_UNSUPPORTED;
+        SFX_CHECK(count == 2 || count == 4, SZ_ERROR_UNSUPPORTED);
+        if (count == 4) {
+            /* 两个附加 LZMA coder 描述各 10 字节，属性位于 +5、+15。 */
+            SFX_CHECK((size_t)(end - p) >= 33 && p[5] < 225 && p[15] < 225,
+                      SZ_ERROR_DATA);
+            prop[1] = p[5];
+            prop[2] = p[15];
+            p += 20;
+        }
+        /* 校验 BCJ2 方法 ID 和流数，再按已知 Folder 拓扑长度越过连接表。 */
+        SFX_CHECK((size_t)(end - p) >= (count == 2 ? 13 : 17), SZ_ERROR_DATA);
+        SFX_CHECK(le32(p) == 0x01030314 && p[4] == 0x1b && p[5] == 4 &&
+                  p[6] == 1, SZ_ERROR_UNSUPPORTED);
+        p += count == 2 ? 13 : 17;
     } else
 #endif
-    /* 04 03 03 01 03 = BCJ coder 描述；01 为 1 字节属性，00 是属性值。 */
-    if ((count != 1 && count != 2) ||
-        (count == 2 && !match(&header, "\x04\x03\x03\x01\x03\x01\x00", 7)))
-        return SZ_ERROR_UNSUPPORTED;
-    if (!expect(&header, UnpackSize) || !number(&header, sizes))
-        return SZ_ERROR_DATA;
+    {
+        SFX_CHECK(count == 1 || count == 2, SZ_ERROR_UNSUPPORTED);
+        if (count == 2) {
+            SFX_CHECK((size_t)(end - p) >= 7, SZ_ERROR_DATA);
+            SFX_CHECK(le32(p) == 0x01030304 && p[4] == 3 && p[5] == 1 &&
+                      p[6] == 0, SZ_ERROR_UNSUPPORTED);
+            p += 7;
+        }
+    }
+#ifdef SFX_TRACE
+    sfx_parser_stage = 5;
+#endif
+
+    /* UnpackSize list: one output per coder, then optional substream CRCs. */
+    SFX_CHECK(p != end && *p == 12, SZ_ERROR_DATA); ++p;
+    ok = var32(&p, file_end, sizes);
+    SFX_CHECK(ok, SZ_ERROR_DATA);
 #ifdef SFX_BCJ2
-    if (num_packed == 4)
-        for (i = 1; i < count - 1; ++i)
-            if (!number(&header, sizes + i))
-                return SZ_ERROR_DATA;
+    if (num_packed == 4 && count == 4) {
+        ok = var32(&p, file_end, sizes + 1); SFX_CHECK(ok, SZ_ERROR_DATA);
+        ok = var32(&p, file_end, sizes + 2); SFX_CHECK(ok, SZ_ERROR_DATA);
+    }
 #endif
     unpacked = sizes[0];
-    if ((count > 1 && !number(&header, &unpacked)) ||
-        (num_packed == 1 && count == 2 && unpacked != sizes[0]) ||
-        !end_with_crc(&header, 1, &has_crc) || !number(&header, &tag))
-        return SZ_ERROR_UNSUPPORTED;
-    if (tag == SubStreams) {
-        if (!number(&header, &tag))
-            return SZ_ERROR_DATA;
-        if (tag == NumUnpackStream && (!expect(&header, 1) || !number(&header, &tag)))
-            return 4;
-        if (tag == Size && !number(&header, &tag))
-            return SZ_ERROR_DATA;
-        if (tag == CRC && (skip_crc(&header, !has_crc) < 0 || !number(&header, &tag)))
-            return SZ_ERROR_DATA;
-        if (tag != End || !number(&header, &tag))
-            return SZ_ERROR_DATA;
+    if (count > 1) {
+        ok = var32(&p, file_end, &unpacked);
+        SFX_CHECK(ok, SZ_ERROR_DATA);
     }
-    if (tag != End || !single_file(&header, file_name, name_capacity, file_name_size))
-        return 4;
-    if (unpacked < 2 || unpacked > (1u << 30))
-        return SZ_ERROR_DATA;
+    ok = crc_end(&p, end, 1, &has_crc);
+    SFX_CHECK(ok && p != end, SZ_ERROR_DATA);
+    if (*p == 8) {
+        ++p;
+        SFX_CHECK(p != end, SZ_ERROR_DATA);
+        if (*p == 10) {
+            ++p;
+            SFX_CHECK(p != end, SZ_ERROR_DATA);
+            tag = *p++;
+            if (tag) {
+                if (!has_crc) {
+                    SFX_CHECK((size_t)(end - p) >= 4, SZ_ERROR_DATA);
+                    p += 4;
+                }
+            } else {
+#ifdef SFX_CRC_BITMAP
+                SFX_CHECK(p != end, SZ_ERROR_DATA);
+                tag = *p++;
+                if ((tag & 0x80) && !has_crc) {
+                    SFX_CHECK((size_t)(end - p) >= 4, SZ_ERROR_DATA);
+                    p += 4;
+                }
+#else
+                SFX_CHECK(0, SZ_ERROR_UNSUPPORTED);
+                ++p; /* 位图格式在该构建中不支持。 */
+#endif
+            }
+            SFX_CHECK(p != end && *p == 0, SZ_ERROR_DATA); ++p;
+        } else {
+            tag = *p++;
+            SFX_CHECK(tag == 0, SZ_ERROR_UNSUPPORTED);
+        }
+        SFX_CHECK(p != end && *p == 0, SZ_ERROR_DATA); ++p;
+    } else {
+        tag = *p++;
+        SFX_CHECK(tag == 0, SZ_ERROR_DATA);
+    }
+#ifdef SFX_TRACE
+    sfx_parser_stage = 6;
+    sfx_parser_offset = (size_t)(p - archive);
+#endif
+
+    /* FilesInfo：固定单文件 Name 属性；其后属性不影响解压，故不解释。 */
+    SFX_CHECK((size_t)(end - p) >= 2 && *p == 5, SZ_ERROR_UNSUPPORTED); ++p;
+    ok = var32(&p, file_end, &i);
+    SFX_CHECK(ok && i == 1, SZ_ERROR_UNSUPPORTED);
+    /* 7-Zip 会在 Name 前写 Dummy(0x19) 填充；长度随头部对齐变化。 */
+    if (p != end && *p == 0x19) {
+        ++p;
+        ok = var32(&p, file_end, &i);
+        SFX_CHECK(ok && i <= (size_t)(end - p), SZ_ERROR_DATA);
+        p += i;
+    }
+    SFX_CHECK(p != end && *p == 17, SZ_ERROR_UNSUPPORTED); ++p;
+    ok = var32(&p, file_end, &name_bytes);
+    SFX_CHECK(ok && name_bytes >= 11 && name_bytes <= (size_t)(end - p) &&
+              p[0] == 0 && !((name_bytes - 1) & 1) &&
+              name_bytes - 1 <= name_capacity * 2 &&
+              !p[name_bytes - 2] && !p[name_bytes - 1], SZ_ERROR_UNSUPPORTED);
+    units = name_bytes / 2 - 1;
+    memcpy(file_name, p + 1, name_bytes - 1);
+    for (i = 0; i < units; ++i)
+        SFX_CHECK(file_name[i] && file_name[i] != L'\\' &&
+                  file_name[i] != L'/' && file_name[i] != L':',
+                  SZ_ERROR_UNSUPPORTED);
+    SFX_CHECK(units >= 4 && (file_name[units - 4] | 32) == '.' &&
+              (file_name[units - 3] | 32) == 'e' &&
+              (file_name[units - 2] | 32) == 'x' &&
+              (file_name[units - 1] | 32) == 'e', SZ_ERROR_UNSUPPORTED);
+    *file_name_size = units;
+#ifdef SFX_TRACE
+    sfx_parser_stage = 7;
+#endif
+    SFX_CHECK(unpacked >= 2 && unpacked <= (1u << 30), SZ_ERROR_DATA);
+
+    packed_data = archive + 32 + pack_pos;
     out = malloc(unpacked);
     prob = malloc(6295552u);
+#ifdef SFX_DEBUG
     if (!out || !prob)
         result = SZ_ERROR_MEM;
-    else {
-#ifdef SFX_BCJ2
-        if (num_packed == 4)
-            result = decode_bcj2(archive + offset, packed, sizes, props, (unsigned)count,
-                                  out, unpacked, prob);
-        else
+    else
 #endif
-        if (decode_lzma(archive + offset, packed[0], out, unpacked, props[0], prob))
-            result = SZ_OK;
-    }
-    if (result == SZ_OK) {
-        if (num_packed == 1 && count == 2) {
+#ifdef SFX_BCJ2
+    if (num_packed == 4)
+        result = bcj2_decode_streams(packed_data, packed, sizes, prop,
+                                     (unsigned)count, out, unpacked, prob);
+    else
+#endif
+    {
+        ok = lzma_decode(packed_data, packed[0], out, sizes[0], prop[0], prob);
+        SFX_CHECK(ok, SZ_ERROR_DATA);
+        if (count == 2) {
             UInt32 state;
             x86_Convert_Init(state);
             x86_Convert(out, unpacked, 0, &state, 0);
         }
-#ifdef SFX_DEBUG
-        /* 解码结果格式检查只用于调试；发布版省略此签名检查。 */
-        if (out[0] != 'M' || out[1] != 'Z')
-            result = SZ_ERROR_DATA;
-#endif
+        result = SZ_OK;
     }
+#ifdef SFX_DEBUG
+    if (result == SZ_OK && (out[0] != 'M' || out[1] != 'Z'))
+        result = SZ_ERROR_DATA;
+#endif
     free(prob);
+#ifdef SFX_DEBUG
     if (result)
         free(out);
     else {
         *output = out;
         *output_size = unpacked;
     }
+#else
+    *output = out;
+    *output_size = unpacked;
+    result = SZ_OK;
+#endif
     return result;
 }

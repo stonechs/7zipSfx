@@ -1,7 +1,9 @@
 param(
     [string]$Crinkler = 'D:\2026work\experiments\lower-workspace-128m\build\Win32\Release\Crinkler\Crinkler.exe',
     [string]$Msvc = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\BuildTools\VC\Tools\MSVC\14.44.35207",
-    [string]$SdkVersion = '10.0.26100.0'
+    [string]$SdkVersion = '10.0.26100.0',
+    [switch]$DebugChecks,
+    [switch]$CrcBitmap
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
@@ -11,14 +13,18 @@ $sdkInclude = Join-Path $sdk "Include\$SdkVersion"
 $sdkLib = Join-Path $sdk "Lib\$SdkVersion\um\x86"
 $baseline = Join-Path $PSScriptRoot 'sfxsetup-crinkler-o1-32m'
 $variant = 'bcj-bcj2-args'
-$build = Join-Path $PSScriptRoot "sfxsetup-micro-crinkler-minimal-$variant"
-$output = Join-Path $root "dist\SfxSetup-x86-micro-lzma-$variant-minimal-crinkler-o1-32m.exe"
+$debugSuffix = if ($DebugChecks) { '-debugchecks' } else { '' }
+$crcBitmapSuffix = if ($CrcBitmap) { '-crcbitmap' } else { '' }
+$build = Join-Path $PSScriptRoot "sfxsetup-micro-crinkler-minimal-fixed-offset-$variant$debugSuffix$crcBitmapSuffix"
+$output = Join-Path $root "dist\SfxSetup-x86-micro-lzma-$variant-minimal-fixed-offset-crinkler-o1-32m$debugSuffix$crcBitmapSuffix.exe"
 New-Item -ItemType Directory -Force $build, (Split-Path $output) | Out-Null
 
 $flags = @('--target=i686-pc-windows-msvc', '/nologo', '/c', '/O1', '/clang:-Oz',
     '/GS-', '/Zl', '/Gy', '/DSFX_NO_CRC', '/DSFX_BCJ2', "/I$root\lzma922\C",
     "/imsvc$Msvc\include", "/imsvc$sdkInclude\ucrt",
     "/imsvc$sdkInclude\shared", "/imsvc$sdkInclude\um")
+if ($DebugChecks) { $flags += '/DSFX_DEBUG' }
+if ($CrcBitmap) { $flags += '/DSFX_CRC_BITMAP' }
 foreach ($unit in @('SfxSetupMicro', 'SRC\sevenzip_single_minimal')) {
     $object = Join-Path $build ((Split-Path -Leaf $unit) + '.obj')
     & clang-cl @flags "/Fo$object" (Join-Path $source "$unit.c") | Out-Host
@@ -34,7 +40,6 @@ $objects = @(
     (Join-Path $build 'sevenzip_single_minimal.obj')
     (Join-Path $build 'lzma_static_x86.obj')
     (Join-Path $build 'Bcj2.obj')
-    (Join-Path $baseline '7zFile.obj')
     (Join-Path $baseline 'Bra86.obj')
     (Join-Path $baseline 'SfxEntry.obj')
     (Join-Path $Msvc 'lib\x86\chkstk.obj')

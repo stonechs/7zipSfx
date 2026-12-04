@@ -1,5 +1,13 @@
 # 7-Zip SfxSetup 构建状态
 
+## 2026-12-04 固定偏移解析与 Debug 校验开关
+
+- 将固定布局实验整理到正式 `src/lzmacapi/SRC/sevenzip_single_minimal.c`：LZMA/BCJ/BCJ2 coder 属性按偏移读取，BCJ2 连接表按已知长度跳过；`SFX_DEBUG` 控制归档、分配和解码结果校验，默认 Release 不生成这些检查。
+- `SfxSetupMicro.c` 直接用 Win32 API 打开 SFX、取长度、读取归档扫描区、写解压文件并关闭句柄；不再调用 `InFile_OpenW`、`File_Write`、`File_GetLength` 或 `File_Close`。Micro 构建脚本也不再链接 `7zFile.obj`。
+- CRC bitmap 代码由 `SFX_CRC_BITMAP` 控制。普通 PE 构建可用 `-CrcBitmap` 开启；Crinkler 构建脚本有相同开关。两种构建脚本均支持 `-DebugChecks`，构建产物使用独立名称，不覆盖此前版本。
+- 构建：`pwsh -NoProfile -File .\build\build-sfxsetup-micro-minimal.ps1 -Bcj2` 生成 6,656 B Release；加 `-DebugChecks` 生成 8,192 B Debug；再加 `-CrcBitmap` 可单独构建 bitmap 变体。无 `-Bcj2` 的 BCJ-only Release 为 5,120 B。
+- 验证：Debug 压力集 15/15 通过；Release BCJ+BCJ2 的 8 个正向归档（64 KiB 至 16 MiB，含 x86/x64）全部解压启动并返回预期退出码；BCJ-only Release 的 BCJ 样例通过。参数转发测试的 BCJ2 带引号路径和 BCJ 无引号路径均通过，保留参数和子程序退出码 29，临时目录无残留。压力 CSV：`build/sfx-pressure-fixed-offset-final/20261204-135240/results.csv`。Crinkler 链接脚本已接入新源码和宏，但本次未运行 Crinkler 构建或运行测试。
+
 ## 2026-12-03 参数转发与 BCJ/BCJ2 正式版
 
 - `CreateTempDir` 使用 `GetTempFileNameW` 生成独占临时名，删除空文件后创建同名目录，移除 PID/计时值格式化和重试循环。
