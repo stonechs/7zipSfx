@@ -44,12 +44,6 @@ static Bool SeekArchive(HANDLE file, Int64 *archiveOffset)
 }
 #else
 /* 极简构建省掉 CRC：在 stub 后的 overlay 中寻找 7z 签名。 */
-#if defined(__GNUC__) || defined(__clang__)
-/* x86 支持非对齐整数读取；aligned(1) 降低对齐要求，may_alias 避免别名优化假设。 */
-typedef uint32_t SfxUnaligned32 __attribute__((aligned(1), may_alias));
-typedef uint16_t SfxUnaligned16 __attribute__((aligned(1), may_alias));
-#endif
-
 static SRes ExtractOverlay(const Byte *view, size_t size, Byte **out, size_t *outSize,
     const uint8_t **fileName, size_t *fileNameSize)
 {
@@ -64,13 +58,8 @@ static SRes ExtractOverlay(const Byte *view, size_t size, Byte **out, size_t *ou
   {
     uint32_t match;
     uint16_t tail;
-#if defined(__GNUC__) || defined(__clang__)
-    match = *(const SfxUnaligned32 *)(const void *)(view + i);
-    tail = *(const SfxUnaligned16 *)(const void *)(view + i + 4);
-#else
     memcpy(&match, view + i, sizeof(match));
     memcpy(&tail, view + i + 4, sizeof(tail));
-#endif
     if (match == 0xAFBC7A37 && tail == 0x1C27)
     {
       result = sevenzip_extract_exe(view + i, size - i, out, outSize,
