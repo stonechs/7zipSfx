@@ -424,3 +424,42 @@ _return:
 	pop	esi
 	pop	edi
 	ret
+
+; 读取完整的 7z UINT64 变长整数（1..9 字节）。
+; cdecl 参数为 const uint8_t **cursor；结果按 x86 ABI 放入 EDX:EAX，
+; 同时推进 *cursor 到该整数之后。后续字节按小端顺序拼接。
+global _sevenzip_read_number_asm
+_sevenzip_read_number_asm:
+	push	ebx
+	push	esi
+	push	edi
+	mov	 edi, [esp+16]
+	mov	 esi, [edi]
+	movzx	ebx, byte [esi]
+	mov	eax, ebx
+	xor	ecx, ecx
+.count:
+	shl	al, 1
+	jnc	.count_done
+	inc	ecx
+	cmp	ecx, 8
+	jne	.count
+.count_done:
+	mov	eax, 0x7f
+	shr	eax, cl
+	and	eax, ebx
+	xor	edx, edx
+	lea	ebx, [esi+ecx+1]
+	mov	[edi], ebx
+	jecxz	.done
+.append:
+	shld	edx, eax, 8
+	shl	eax, 8
+	or	al, [ebx-1]
+	dec	ebx
+	loop	.append
+.done:
+	pop	edi
+	pop	esi
+	pop	ebx
+	ret

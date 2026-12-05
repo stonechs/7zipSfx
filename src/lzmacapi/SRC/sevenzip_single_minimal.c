@@ -23,13 +23,6 @@ size_t sfx_parser_offset;
 extern int __cdecl lzma_static_x86_run(const uint8_t *, uint8_t *, void *,
     size_t, unsigned, unsigned, unsigned, const uint8_t *, uint8_t *);
 
-static uint64_t le64(const uint8_t *p)
-{
-    uint64_t v;
-    memcpy(&v, p, 8);
-    return v;
-}
-
 static uint32_t le32(const uint8_t *p)
 {
     uint32_t v;
@@ -37,31 +30,29 @@ static uint32_t le32(const uint8_t *p)
     return v;
 }
 
-/* 按当前 x86 EXE 单文件档限制读取 32 位值；归档至少再有 4 字节可读。 */
+extern uint64_t __cdecl sevenzip_read_number_asm(const uint8_t **cursor);
+
+/* 汇编完整解 7z UINT64；32 位 SFX 只使用可寻址的 size_t 范围。 */
 static int var32(const uint8_t **p, const uint8_t *file_end, size_t *value)
 {
-    uint32_t raw;
-    unsigned first;
-    SFX_CHECK((size_t)(file_end - *p) >= 4, 0);
-    memcpy(&raw, *p, 4);
-    first = raw & 255;
-    if (!(first & 128)) {
-        *value = first;
-        ++*p;
-    } else if (!(first & 64)) {
-        *value = ((raw >> 8) & 255) | ((size_t)(first & 63) << 8);
-        *p += 2;
-    } else if (!(first & 32)) {
-        *value = ((raw >> 8) & 65535) | ((size_t)(first & 31) << 16);
-        *p += 3;
-    } else if (!(first & 16)) {
-        *value = (raw >> 8) | ((size_t)(first & 15) << 24);
-        *p += 4;
-    } else {
-        SFX_CHECK(!(first & 16), 0);
-        *value = (raw >> 8) | ((size_t)(first & 15) << 24);
-        *p += 4;
+    uint64_t decoded;
+#ifdef SFX_DEBUG
+    const uint8_t *start = *p;
+    uint8_t first;
+    unsigned extra = 0;
+    SFX_CHECK(start < file_end, 0);
+    first = *start;
+    while ((first & 0x80) && extra < 8) {
+        ++extra;
+        first <<= 1;
     }
+    SFX_CHECK((size_t)(file_end - start) >= extra + 1, 0);
+#else
+    (void)file_end;
+#endif
+    decoded = sevenzip_read_number_asm(p);
+    SFX_CHECK((uint64_t)(size_t)decoded == decoded, 0);
+    *value = (size_t)decoded;
     return 1;
 }
 
@@ -181,14 +172,13 @@ done:
 
 int sevenzip_extract_exe(const uint8_t *archive, size_t total,
                          uint8_t **output, size_t *output_size,
-                         uint16_t *file_name, size_t name_capacity,
-                         size_t *file_name_size)
+                         const uint8_t **file_name, size_t *file_name_size)
 {
-    const uint8_t *p, *end, *file_end, *packed_data;
-    uint64_t next_offset, next_size;
-    size_t pack_pos, num_packed, packed[STREAMS_MAX] = {0};
-    size_t sizes[STREAMS_MAX] = {0}, unpacked, count, name_bytes, units, i;
-    unsigned prop[STREAMS_MAX] = {0};
+    const uint8_t *p, *end, *packed_data, *name_data;
+    uint32_t next_offset, next_size;
+    size_t pack_pos, num_packed, packed[STREAMS_MAX];
+    size_t sizes[STREAMS_MAX], unpacked, count, name_bytes, units, i;
+    unsigned prop[STREAMS_MAX];
     int has_crc, result = SZ_ERROR_DATA, ok;
     unsigned tag;
     uint8_t *out;
@@ -196,15 +186,15 @@ int sevenzip_extract_exe(const uint8_t *archive, size_t total,
 
     *output = NULL;
     *output_size = *file_name_size = 0;
+    *file_name = NULL;
 #ifdef SFX_TRACE
     sfx_parser_stage = 1;
 #endif
-    if (name_capacity)
-        file_name[0] = 0;
     SFX_CHECK(total >= 32 && archive[6] == 0, SZ_ERROR_DATA);
-    file_end = archive + total;
-    next_offset = le64(archive + 12);
-    next_size = le64(archive + 20);
+    SFX_CHECK(le32(archive + 16) == 0 && le32(archive + 24) == 0,
+              SZ_ERROR_DATA);
+    next_offset = le32(archive + 12);
+    next_size = le32(archive + 20);
     SFX_CHECK(next_offset <= total - 32 &&
               next_size <= total - 32 - (size_t)next_offset, SZ_ERROR_DATA);
     p = archive + 32 + (size_t)next_offset;
@@ -217,9 +207,9 @@ int sevenzip_extract_exe(const uint8_t *archive, size_t total,
     SFX_CHECK((size_t)(end - p) >= 3 && p[0] == 1 && p[1] == 4 && p[2] == 6,
               SZ_ERROR_UNSUPPORTED);
     p += 3;
-    ok = var32(&p, file_end, &pack_pos);
+    ok = var32(&p, end, &pack_pos);
     SFX_CHECK(ok, SZ_ERROR_UNSUPPORTED);
-    ok = var32(&p, file_end, &num_packed);
+    ok = var32(&p, end, &num_packed);
 #ifdef SFX_BCJ2
     SFX_CHECK(ok && (num_packed == 1 || num_packed == 4) && p != end &&
               *p == 9 && pack_pos <= next_offset, SZ_ERROR_UNSUPPORTED);
@@ -233,7 +223,7 @@ int sevenzip_extract_exe(const uint8_t *archive, size_t total,
     {
         size_t remaining = (size_t)next_offset - pack_pos;
         for (i = 0; i < num_packed; ++i) {
-            ok = var32(&p, file_end, packed + i);
+            ok = var32(&p, end, packed + i);
             SFX_CHECK(ok && packed[i] <= remaining, SZ_ERROR_DATA);
             remaining -= packed[i];
         }
@@ -246,7 +236,7 @@ int sevenzip_extract_exe(const uint8_t *archive, size_t total,
     SFX_CHECK(p != end && *p == 11, SZ_ERROR_UNSUPPORTED); ++p;
     SFX_CHECK(p != end && *p == 1, SZ_ERROR_UNSUPPORTED); ++p;
     SFX_CHECK(p != end && *p == 0, SZ_ERROR_UNSUPPORTED); ++p;
-    ok = var32(&p, file_end, &count);
+    ok = var32(&p, end, &count);
     SFX_CHECK(ok, SZ_ERROR_UNSUPPORTED);
     ok = lzma_props(&p, end, prop);
     SFX_CHECK(ok, SZ_ERROR_UNSUPPORTED);
@@ -287,17 +277,17 @@ int sevenzip_extract_exe(const uint8_t *archive, size_t total,
 
     /* UnpackSize list: one output per coder, then optional substream CRCs. */
     SFX_CHECK(p != end && *p == 12, SZ_ERROR_DATA); ++p;
-    ok = var32(&p, file_end, sizes);
+    ok = var32(&p, end, sizes);
     SFX_CHECK(ok, SZ_ERROR_DATA);
 #ifdef SFX_BCJ2
     if (num_packed == 4 && count == 4) {
-        ok = var32(&p, file_end, sizes + 1); SFX_CHECK(ok, SZ_ERROR_DATA);
-        ok = var32(&p, file_end, sizes + 2); SFX_CHECK(ok, SZ_ERROR_DATA);
+        ok = var32(&p, end, sizes + 1); SFX_CHECK(ok, SZ_ERROR_DATA);
+        ok = var32(&p, end, sizes + 2); SFX_CHECK(ok, SZ_ERROR_DATA);
     }
 #endif
     unpacked = sizes[0];
     if (count > 1) {
-        ok = var32(&p, file_end, &unpacked);
+        ok = var32(&p, end, &unpacked);
         SFX_CHECK(ok, SZ_ERROR_DATA);
     }
     ok = crc_end(&p, end, 1, &has_crc);
@@ -344,31 +334,39 @@ int sevenzip_extract_exe(const uint8_t *archive, size_t total,
 
     /* FilesInfo：固定单文件 Name 属性；其后属性不影响解压，故不解释。 */
     SFX_CHECK((size_t)(end - p) >= 2 && *p == 5, SZ_ERROR_UNSUPPORTED); ++p;
-    ok = var32(&p, file_end, &i);
+    ok = var32(&p, end, &i);
     SFX_CHECK(ok && i == 1, SZ_ERROR_UNSUPPORTED);
     /* 7-Zip 会在 Name 前写 Dummy(0x19) 填充；长度随头部对齐变化。 */
     if (p != end && *p == 0x19) {
         ++p;
-        ok = var32(&p, file_end, &i);
+        ok = var32(&p, end, &i);
         SFX_CHECK(ok && i <= (size_t)(end - p), SZ_ERROR_DATA);
         p += i;
     }
     SFX_CHECK(p != end && *p == 17, SZ_ERROR_UNSUPPORTED); ++p;
-    ok = var32(&p, file_end, &name_bytes);
+    ok = var32(&p, end, &name_bytes);
     SFX_CHECK(ok && name_bytes >= 11 && name_bytes <= (size_t)(end - p) &&
               p[0] == 0 && !((name_bytes - 1) & 1) &&
-              name_bytes - 1 <= name_capacity * 2 &&
               !p[name_bytes - 2] && !p[name_bytes - 1], SZ_ERROR_UNSUPPORTED);
     units = name_bytes / 2 - 1;
-    memcpy(file_name, p + 1, name_bytes - 1);
-    for (i = 0; i < units; ++i)
-        SFX_CHECK(file_name[i] && file_name[i] != L'\\' &&
-                  file_name[i] != L'/' && file_name[i] != L':',
+    name_data = p + 1;
+#ifdef SFX_DEBUG
+    for (i = 0; i < units; ++i) {
+        uint16_t ch;
+        memcpy(&ch, name_data + i * 2, sizeof(ch));
+        SFX_CHECK(ch && ch != L'\\' && ch != L'/' && ch != L':',
                   SZ_ERROR_UNSUPPORTED);
-    SFX_CHECK(units >= 4 && (file_name[units - 4] | 32) == '.' &&
-              (file_name[units - 3] | 32) == 'e' &&
-              (file_name[units - 2] | 32) == 'x' &&
-              (file_name[units - 1] | 32) == 'e', SZ_ERROR_UNSUPPORTED);
+    }
+    {
+        uint16_t ext[4];
+        SFX_CHECK(units >= 4, SZ_ERROR_UNSUPPORTED);
+        memcpy(ext, name_data + (units - 4) * 2, sizeof(ext));
+        SFX_CHECK((ext[0] | 32) == '.' && (ext[1] | 32) == 'e' &&
+                  (ext[2] | 32) == 'x' && (ext[3] | 32) == 'e',
+                  SZ_ERROR_UNSUPPORTED);
+    }
+#endif
+    *file_name = name_data;
     *file_name_size = units;
 #ifdef SFX_TRACE
     sfx_parser_stage = 7;

@@ -150,3 +150,12 @@
 - 回归测试 8/8 正向用例通过，覆盖 BCJ/BCJ2、x86/x64、16 MiB overlay、子程序退出码及 TEMP 清理。负向归档不要求固定错误码；release 可快速失败或崩溃。无归档退出 81，多文件快速非零退出，坏版本崩溃。
 - LZMA2、Copy、非 EXE 文件名和 BZip2 负向包在 TINYIMPORT 版 60 秒内未结束，并各留下一个 `7z*.tmp`；普通导入版对照中 LZMA2 同样超时，Copy/BZip2 快速退出，非 EXE 文件名退出 0。当前无遗留 SFX/子程序进程。该行为与普通导入版有差异，记录为未解决限制。
 - 测试记录：`build/verify-tinyimport-pressure-20261204-absolute/20261204-192713/results.csv` 和 `build/verify-tinyimport-negative-baseline-20261204/results.csv`。TINYIMPORT 使用导出名哈希解析导入，仍有导出变化或哈希冲突的兼容性风险。
+
+## 2026-12-04 Micro 7z 解析器定向精简
+
+- 固定 1 GiB SFX 文件上限，将 StartHeader 的 `NextHeaderOffset/NextHeaderSize` 改为 32 位读取；Release 去掉 `packed[]`、`sizes[]`、`prop[]` 的清零初始化。调试边界检查仍验证 StartHeader 高 32 位为零。
+- 文件名解析改为返回映射中的 UTF-16LE 名称切片，调用方保持映射有效直到复制到临时 EXE 路径，再解除映射。移除了解析器栈上 `MAX_PATH` 文件名缓冲区和复制。
+- 在 `lzma_static_x86.asm` 增加完整 1–9 字节 7z UINT64 reader（返回 `EDX:EAX` 并推进游标），机器码 62 B；C 解析器调用该函数。32 位 SFX 的可寻址偏移/长度仍受 1 GiB 文件上限约束。
+- Clang-cl `-O1 -Oz`、x86、Crinkler `/COMPMODE:SLOW /HASHSIZE:32`、普通导入链接产物为 `dist/SfxSetup-x86-micro-lzma-bcj-bcj2-minimal-fixed-offset-parseopt-crinkler-32m.exe`，3,295 B（含 16 B 拼接填充）；与同配置 3,354 B 基线相比减少 59 B。Parser C 对象 `.text` 从 1,252 B 降至 1,056 B；加上 62 B reader 后净减 134 B。
+- 验证：汇编 UINT64 单测覆盖 1–9 字节、零值、各长度最大值、混合位模式和游标推进；Release 与 `SFX_DEBUG` 构建均通过把真实归档 PackPos 改写为 9 字节编码的集成测试，解出子程序退出码 29、marker 正常、TEMP 无残留。压力测试 8/8 正向通过，覆盖 BCJ/BCJ2、x86/x64 和 16 MiB overlay；参数转发两种路径均通过。
+- 限制：旧压力脚本的负向样例继续暴露 Release 对不支持/损坏归档的非确定失败行为（部分样例留下临时文件或无法按脚本期望的错误码结束）；这与本构建关闭 Release 检查一致，负向用例不记作通过。未对其作新的行为保证。

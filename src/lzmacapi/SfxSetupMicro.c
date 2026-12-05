@@ -45,7 +45,7 @@ static Bool SeekArchive(HANDLE file, Int64 *archiveOffset)
 #else
 /* 极简构建省掉 CRC：在 stub 后的 overlay 中寻找 7z 签名。 */
 static SRes ExtractOverlay(const Byte *view, size_t size, Byte **out, size_t *outSize,
-    uint16_t *fileName, size_t nameCapacity, size_t *fileNameSize)
+    const uint8_t **fileName, size_t *fileNameSize)
 {
   size_t i, limit;
   SRes result = SZ_ERROR_NO_ARCHIVE;
@@ -60,7 +60,7 @@ static SRes ExtractOverlay(const Byte *view, size_t size, Byte **out, size_t *ou
         view[i + 3] == 0xAF && view[i + 4] == 0x27 && view[i + 5] == 0x1C)
     {
       result = sevenzip_extract_exe(view + i, size - i, out, outSize,
-          fileName, nameCapacity, fileNameSize);
+          fileName, fileNameSize);
       if (result == SZ_OK || result == SZ_ERROR_MEM)
         break;
     }
@@ -115,7 +115,7 @@ static int RunExe(WCHAR *path)
 int APIENTRY WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR command, int show)
 {
   WCHAR path[MAX_PATH];
-  uint16_t exe_name[MAX_PATH];
+  const uint8_t *exe_name = NULL;
   HANDLE file;
   HANDLE mapping = NULL;
   const Byte *view = NULL;
@@ -155,12 +155,11 @@ int APIENTRY WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR command, int 
 #ifndef SFX_NO_CRC
   result = sevenzip_extract_exe(view + (size_t)offset,
       (size_t)(fileSize - offset), &buffer, &size,
-      exe_name, MAX_PATH, &exe_name_size);
+      &exe_name, &exe_name_size);
 #else
   result = ExtractOverlay(view, (size_t)fileSize, &buffer, &size,
-      exe_name, MAX_PATH, &exe_name_size);
+      &exe_name, &exe_name_size);
 #endif
-  UnmapViewOfFile(view);
   code = 64 + result;
   if (result != SZ_OK)
     goto cleanup;
@@ -174,6 +173,8 @@ int APIENTRY WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR command, int 
     {
       path[dirLen] = L'\\';
       memcpy(path + dirLen + 1, exe_name, (exe_name_size + 1) * sizeof(WCHAR));
+      UnmapViewOfFile(view);
+      view = NULL;
       output = CreateFileW(path, GENERIC_WRITE, 0, NULL,
           CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
       if (output != INVALID_HANDLE_VALUE)
@@ -193,6 +194,8 @@ int APIENTRY WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR command, int 
 cleanup:
   /* 成功或失败都释放输出缓冲、映射句柄和当前 SFX 的文件句柄。 */
   free(buffer);
+  if (view)
+    UnmapViewOfFile(view);
   if (mapping)
     CloseHandle(mapping);
   CloseHandle(file);
