@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $build = Join-Path $root 'build\test-7z-number-asm'
-$source = Join-Path $root 'src\lzmacapi\SRC\lzma_static_x86.asm'
+$source = Join-Path $root 'src\lzma_static_x86.asm'
 $test = Join-Path $PSScriptRoot 'test_7z_number_asm.c'
 $object = Join-Path $build 'lzma_static_x86.obj'
 $exe = Join-Path $build 'test_7z_number_asm.exe'

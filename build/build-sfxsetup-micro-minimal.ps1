@@ -8,13 +8,12 @@ param(
 $ErrorActionPreference = 'Stop'
 $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10'
 $root = Split-Path $PSScriptRoot
-$source = Join-Path $root 'src\lzmacapi'
+$source = Join-Path $root 'src'
 $variant = if ($Bcj2) { 'bcj2' } else { 'bcj' }
 $buildSuffix = if ($Bcj2) { '-bcj2' } else { '' }
 $debugSuffix = if ($DebugChecks) { '-debugchecks' } else { '' }
 $crcBitmapSuffix = if ($CrcBitmap) { '-crcbitmap' } else { '' }
 $build = Join-Path $PSScriptRoot "sfxsetup-micro-minimal-fixed-offset$buildSuffix$debugSuffix$crcBitmapSuffix"
-$baseline = Join-Path $PSScriptRoot 'sfxsetup-crinkler-o1-32m'
 $output = Join-Path $root "dist\SfxSetup-x86-micro-lzma-$variant-minimal-fixed-offset$debugSuffix$crcBitmapSuffix.exe"
 $map = Join-Path $build "SfxSetup-x86-micro-lzma-$variant-minimal.map"
 New-Item -ItemType Directory -Force $build | Out-Null
@@ -31,14 +30,14 @@ if ($DebugChecks) {
 if ($CrcBitmap) {
     $flags += '/DSFX_CRC_BITMAP'
 }
-$objects = foreach ($unit in @('SfxSetupMicro', 'SRC\sevenzip_single_minimal')) {
+$objects = foreach ($unit in @('SfxSetupMicro', 'sevenzip_single_minimal')) {
     $object = Join-Path $build ((Split-Path -Leaf $unit) + '.obj')
     & clang-cl @flags "/Fo$object" (Join-Path $source "$unit.c") | Out-Host
     if ($LASTEXITCODE) { throw "clang-cl failed for $unit" }
     $object
 }
 $decoder = Join-Path $build 'lzma_static_x86.obj'
-& nasm -f win32 -O9 (Join-Path $source 'SRC\lzma_static_x86.asm') -o $decoder
+& nasm -f win32 -O9 (Join-Path $source 'lzma_static_x86.asm') -o $decoder
 if ($LASTEXITCODE) { throw 'NASM failed' }
 $objects += $decoder
 $filterUnits = if ($Bcj2) { @('Bra86', 'Bcj2') } else { @('Bra86') }
@@ -48,7 +47,6 @@ foreach ($unit in $filterUnits) {
     if ($LASTEXITCODE) { throw "clang-cl failed for $unit" }
     $objects += $object
 }
-$objects += Join-Path $baseline 'SfxEntry.obj'
 $win = Join-Path $sdk "Lib\$SdkVersion\um\x86"
 & lld-link /machine:x86 /subsystem:windows /entry:SfxEntry /nodefaultlib /fixed /safeseh:no /opt:ref /opt:icf /merge:.lzma=.text "/out:$output" "/map:$map" @objects "$win\kernel32.lib" "$win\shell32.lib" "$PSScriptRoot\sfxsetup-x86-clang-min\msvcrt_msvc.lib"
 if ($LASTEXITCODE) { throw 'lld-link failed' }

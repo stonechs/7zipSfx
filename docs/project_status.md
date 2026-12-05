@@ -160,3 +160,65 @@
 - 验证：汇编 UINT64 单测覆盖 1–9 字节、零值、各长度最大值、混合位模式和游标推进；Release 与 `SFX_DEBUG` 构建均通过把真实归档 PackPos 改写为 9 字节编码的集成测试，解出子程序退出码 29、marker 正常、TEMP 无残留。压力测试 8/8 正向通过，覆盖 BCJ/BCJ2、x86/x64 和 16 MiB overlay；参数转发两种路径均通过。
 - 限制：旧压力脚本的负向样例继续暴露 Release 对不支持/损坏归档的非确定失败行为（部分样例留下临时文件或无法按脚本期望的错误码结束）；这与本构建关闭 Release 检查一致，负向用例不记作通过。未对其作新的行为保证。
 - 尺寸口径复核：上面的 3,295 B 是 Clang-cl + 普通导入，不能与 V0.0.2 的 GCC + TINYIMPORT 2,916 B 直接比较。用同一 GCC `-Oz` / Crinkler `/TINYIMPORT /HASHSIZE:32` 配置重编当前源码后，产物 `dist/SfxSetup-x86-micro-parser-optimization-gcc-oz-tinyimport-32m-withshell.exe` 为 2,858 B（Crinkler 2,842 B + 16 B 拼接填充），比 V0.0.2 小 58 B；BCJ/BCJ2 参数转发和 9 字节 varint 归档集成均通过。
+- 将上述同一批 GCC 对象的 hash 从 32 MiB 改为 128 MiB，Crinkler 输出从 2,842 B 降至 2,829 B；含 16 B 拼接填充的 EXE 从 2,858 B 降至 2,845 B，额外减少 13 B。该 128 MiB 产物只完成链接和尺寸核对，尚未运行测试。
+
+## 2026-12-04 Coder2、直接 LZMA 调用与签名匹配精简
+
+- `ExtractOverlay` 将 7z 签名前 4 字节作为小端 `uint32_t` 比较，末尾 2 字节单独比较；生成的 stub 自身不含完整 6 字节签名序列，避免扫描命中自身。
+- `var32` 检查包装移除，固定格式字段直接调用 9 字节 UINT64 汇编读取器，再截为本构建使用的 `size_t`。发布版不再做 varint 输入长度或 32 位可表示范围检查。
+- BCJ2 路径限定为 2 个 coder（BCJ2 + 1 个 LZMA），仍接收 4 条 packed stream。移除 4-coder 情况的 CALL/JUMP 二次 LZMA 解码和 scratch 分配。
+- 删除 `lzma_decode` C 包装。调用端直接向汇编传 6 个参数：输入地址/长度、输出地址/长度、LZMA 属性和概率表；汇编入口自行计算 `lc/lp/pb`、输入末地址和输出首地址。避免了“C 包装器再调用 9 参数汇编”的双层传参。
+- GCC 16.2 `-Oz`、x86、Crinkler 3.1 `/TINYIMPORT /COMPMODE:SLOW /HASHSIZE:32` 正式重建为 `dist/SfxSetup-x86-coder2-direct-lzma32m.exe`，2,667 B（Crinkler 输出 2,651 B + 16 B 拼接填充）。与同配置 2,858 B 基线相比减少 191 B（6.7%）。
+- noinline Crinkler 符号表：`ExtractOverlay` 136→116 B；`bcj2_decode_streams` 320→116 B；`sevenzip_extract_exe` 612→488 B；`RunExe` 124 B、`WinMain@16` 612 B，均无变化。`lzma_static_x86_run` 汇编符号净增 47 B（611→658 B）；其中输入末地址计算原本就在 C 包装层完成，旧版也有末端比较，这 9 B 是把计算移入汇编后的符号内增量，不是整个程序新增的功能成本。当前符号表在 `build/sfx-coder2-direct-lzma32m-noinline/crinkler-labels.log`。
+- `RunExe` 的 124 B 包含初始化 60 B 的 `SHELLEXECUTEINFO`、设置启动选项/路径/参数、启动、等待、读退出码和关闭句柄；`GetSfxParameters` 另占 92 B。`WinMain` 的 612 B 用于打开并映射自身、扫描/解析 overlay、创建临时目录及目标文件、写出解压程序、启动子程序和统一清理。noinline 对象的 `WinMain` 栈分配为 556 B（另保存寄存器）；这只占少量栈帧设置指令，不等于代码字节。
+- 验证：7z UINT64 1–9 字节单测通过；绝对 `-Work` 路径下参数转发的 BCJ2 与 BCJ 两例均退出 29、参数一致、TEMP 清空；8 个正向压力归档全部通过（LZMA、BCJ、BCJ2、x86/x64、最大 16 MiB overlay，退出码/marker/文件名/清理均符合预期）。未运行负向归档。
+- 参数转发测试若把 `-Work` 设为相对路径，会把相对值写入子进程 `TEMP`，导致临时目录 API 失败并返回 4；改成绝对路径后通过。验证 CSV 和正向 runner 位于 `build/coder2-agent-absolute/positive-only/`。
+
+## 2026-12-04 参数宏默认关闭
+
+- 用 `SFX_ARGUMENTS` 包住 `GetSfxParameters` 及 `lpParameters` 赋值；默认构建不编译命令行参数扫描，也不转发参数。Crinkler 构建脚本的 `-Arguments` 开关才会定义该宏，输出名区分 `noargs` 与 `arguments`。
+- `ExtractOverlay` 保留定长 `memcpy` 读取 4 字节前缀和 2 字节尾部，代码可读性更好；GCC/Crinkler 下它与强转读取版本生成的参数启用产物大小和 SHA-256 完全相同，未发现强转读取的体积收益。
+- 同一 GCC 16.2 `-Oz`、Crinkler 3.1 TINYIMPORT、32 MiB hash 配置下，默认无参数版 `dist/SfxSetup-x86-coder2-noargs-direct-lzma32m.exe` 为 2,612 B；启用 `SFX_ARGUMENTS` 的 `dist/SfxSetup-x86-coder2-args-direct-lzma32m.exe` 为 2,667 B，参数支持增加 55 B。
+- 验证：无参数版收到启动参数后不把参数传给子程序；启用宏版的 BCJ2/BCJ 参数转发均通过。无参数版的 8 个 LZMA/BCJ/BCJ2 正向压力归档、UINT64 1–9 字节单测通过；退出码、marker、文件名和 TEMP 清理均正确。未运行负向归档。结果 CSV：`build/args-macro-agent/positive-only/results.csv`。
+
+## 2026-12-04 LZMA SDK C 源码纳入 `src/Lzma922`
+
+- 将 `lzma922/C` 的完整 C SDK 子树（92 个源码、头文件、SFX 工程文件和资源文件）原样复制到 `src/Lzma922`，另加来源说明。92 个原文件逐一比较 SHA-256，内容无差异。`lzma922/C` 原目录保留。
+- 四个构建脚本改用 `src/Lzma922`；BCJ2 极简构建从新目录编译 `Bcj2.c`，极简构建从新目录编译 `Bra86.c`，不再依赖旧目录或缓存对象中的这两个滤镜实现。
+- GCC 16.2 和 Clang-cl 分别通过新目录头文件/源码的 x86 编译；使用新目录编译 Bcj2、Bra86 后 Crinkler TINYIMPORT 32 MiB 产物为 2,613 B。与之前使用缓存滤镜对象的 2,612 B 相差 1 B。8 个正向压力归档全部通过，退出码、marker、归档文件名和 TEMP 清理均正确；结果 CSV：`build/src-lzma922-runtime-test/results.csv`，未运行负向归档。
+
+## 2026-12-05 自动 LZMA 配置下的 BCJ2 四 coder 验证
+
+- 按用户约束仅设置算法 `LZMA` 和压缩级别，其余 7-Zip 选项保留默认（包括头压缩）；命令为 `7z a -t7z -mx=5 -m0=LZMA` 和 `7z a -t7z -mx=9 -m0=LZMA`。
+- 对 `4test` 下六个真实 EXE 分别生成单文件归档。中等档均为 `BCJ + LZMA`；最高档由 7-Zip 自动选择 `BCJ2 + 3×LZMA`，不是手工指定 coder 拓扑。
+- 12 个归档均通过 `7z t` 和当前解码器提取；解压结果 SHA-256 与原 EXE 一致。最高档四 coder 样例全部通过。
+- 提取 harness 只校验解压字节，没有启动这些真实程序。归档、提取结果及 CSV：`build/sfx-4test-auto-lzma/`；明细：`build/sfx-4test-auto-lzma/results.csv`。
+- 四 coder 支持尺寸对比使用相同 GCC `-Oz` / Crinkler TinyImport 32 MiB 构建参数：两 coder 版 2,593 B，自动四 coder 版 2,740 B，增量 147 B。实现提交为 `e46390b`。
+
+## 2026-12-05 跨版本 7-Zip 自动归档兼容性
+
+- 使用 7-Zip 3.x（3.13 安装包中的 7za 自报 3.12）、9.22 beta、15.14 和 26.04，命令只指定 `-t7z -m0=LZMA -mx=5/9`，其余归档选项保持默认。
+- 四个版本的 mx=5 均输出 `BCJ + LZMA`；mx=9 均自动输出 `BCJ2 + 3×LZMA`。4 个真实 EXE × 4 个版本 × 2 个级别共 32 个归档，均通过归档器自检，stub 解压结果 SHA-256 与原文件一致。
+- 无害子程序端到端测试覆盖 4 个版本 × 2 个级别，8/8 成功启动，返回退出码 23，TEMP 无残留。真实 `4test` EXE 未启动。
+- 结果表：`build/7zip-version-matrix/4test-compatibility.csv`、`build/7zip-version-matrix/sfx-runtime-matrix.csv`。版本来源和工具链路径见 `docs/environment.md`。精确的 3.00 二进制未取得，本次最早实测为自报 3.12。
+
+## 2026-12-05 精简版与全功能版成对构建
+
+- 新增统一入口 `pwsh -NoProfile -File .\build\build-sfxsetup-paired.ps1`，一次构建精简版和完整 7-Zip SfxSetup。精简版沿用 GCC `-Oz` + Crinkler 3.1 TinyImport/32 MiB；全功能版由 Clang-cl `-O1 -Oz` 编译原始 SfxSetup 与完整解码器对象集，再由 Crinkler 普通导入/32 MiB 链接。
+- 全功能版本的入口 shim 最初从 `src/SfxEntry.c` 编译；后并入 `src/SfxSetupMicro.c`，全功能版用 `SFX_ENTRY_ONLY` 宏单独编译该入口，复用同一份源码。
+- 本次实建结果：精简版 `dist/SfxSetup-x86-micro-lzma-bcj-bcj2-gcc-oz-tinyimport-32m.exe`，2,740 B；全功能版 `dist/SfxSetup-x86-full-original-oz-crinkler-32m.exe`，13,943 B。构建成功；本次只验证编译和链接产物生成，未运行功能回归。
+
+## 2026-12-05 项目源码归并到 `src/` 根目录
+
+- 将原 `src/lzmacapi/` 中的 `SfxSetupMicro.c`、7z 单文件解析器头文件和实现、x86 LZMA 汇编及第三方声明移动到 `src/` 根目录；入口函数随后并入 `src/SfxSetupMicro.c`，删除独立的 `SfxEntry.c`。
+- 更新相关 Clang、GCC、Crinkler 构建脚本和 UINT64 汇编测试脚本，改为直接从 `src/` 读取文件；更新 SDK 说明中的当前源码位置。
+
+## 2026-12-05 移除旧 fast-parser 构建路径
+
+- `build-sfxsetup-paired.ps1` 的正式配对构建不使用 fast parser；旧实验脚本 `build-sfxsetup-micro-lzma.ps1` 已删除，且其独立 `sevenzip_single_fast.c` 与当前 stub 接口不匹配、没有其他调用方，因此一并删除。当前发布构建继续使用 `sevenzip_single_minimal.c`。
+
+## 2026-12-05 合并 SfxEntry 入口包装器
+
+- 将 `SfxEntry` 放入 `src/SfxSetupMicro.c`，并增加 `SFX_ENTRY_ONLY` 编译模式，让原始全功能版只从该文件编译入口包装器；删除独立的 `src/SfxEntry.c`。
+- 精简版脚本直接使用 `SfxSetupMicro.obj` 中的 `SfxEntry`，不再链接旧目录缓存的 `SfxEntry.obj`。单 LZMA 和全功能构建脚本也改为从同一源码生成入口对象。
+- 配对构建成功：精简版 2,741 B，全功能版 13,943 B。相对上次精简版增加 1 B；全功能版大小不变。本次回归运行 UINT64 汇编单测并通过，使用新构建的精简版执行 8 个既有正向归档用例，8/8 通过，覆盖 BCJ、不同大小 overlay、x86/x64 子程序、退出码与临时文件清理。全功能版保留来自 `wcscpy`、`wcscat`、`GetVersionExA` 的弃用警告，编译和链接成功。

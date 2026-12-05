@@ -8,11 +8,10 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
-$source = Join-Path $root 'src\lzmacapi'
+$source = Join-Path $root 'src'
 $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10'
 $sdkInclude = Join-Path $sdk "Include\$SdkVersion"
 $sdkLib = Join-Path $sdk "Lib\$SdkVersion\um\x86"
-$baseline = Join-Path $PSScriptRoot 'sfxsetup-crinkler-o1-32m'
 $variant = if ($Arguments) { 'bcj-bcj2-arguments' } else { 'bcj-bcj2-noargs' }
 $debugSuffix = if ($DebugChecks) { '-debugchecks' } else { '' }
 $crcBitmapSuffix = if ($CrcBitmap) { '-crcbitmap' } else { '' }
@@ -27,12 +26,12 @@ $flags = @('--target=i686-pc-windows-msvc', '/nologo', '/c', '/O1', '/clang:-Oz'
 if ($DebugChecks) { $flags += '/DSFX_DEBUG' }
 if ($CrcBitmap) { $flags += '/DSFX_CRC_BITMAP' }
 if ($Arguments) { $flags += '/DSFX_ARGUMENTS' }
-foreach ($unit in @('SfxSetupMicro', 'SRC\sevenzip_single_minimal')) {
+foreach ($unit in @('SfxSetupMicro', 'sevenzip_single_minimal')) {
     $object = Join-Path $build ((Split-Path -Leaf $unit) + '.obj')
     & clang-cl @flags "/Fo$object" (Join-Path $source "$unit.c") | Out-Host
     if ($LASTEXITCODE) { throw "clang-cl failed for $unit" }
 }
-& nasm -f win32 -O9 (Join-Path $source 'SRC\lzma_static_x86.asm') -o (Join-Path $build 'lzma_static_x86.obj')
+& nasm -f win32 -O9 (Join-Path $source 'lzma_static_x86.asm') -o (Join-Path $build 'lzma_static_x86.obj')
 if ($LASTEXITCODE) { throw 'NASM failed' }
 & clang-cl @flags "/Fo$(Join-Path $build 'Bcj2.obj')" (Join-Path $root 'src\Lzma922\Bcj2.c') | Out-Host
 if ($LASTEXITCODE) { throw 'clang-cl failed for Bcj2' }
@@ -45,7 +44,6 @@ $objects = @(
     (Join-Path $build 'lzma_static_x86.obj')
     (Join-Path $build 'Bcj2.obj')
     (Join-Path $build 'Bra86.obj')
-    (Join-Path $baseline 'SfxEntry.obj')
     (Join-Path $Msvc 'lib\x86\chkstk.obj')
 )
 foreach ($object in $objects) {

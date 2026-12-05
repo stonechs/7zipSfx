@@ -1,8 +1,20 @@
 /* 单文件自解压启动 stub，基于 Igor Pavlov 的公有领域 SfxSetup.c。 */
+#include <windows.h>
+
+int APIENTRY WinMain(HINSTANCE, HINSTANCE, LPSTR, int);
+
+/* Crinkler 直接转入此入口；这里替代 CRT 调用 WinMain 并结束进程。 */
+__declspec(noreturn) void __cdecl SfxEntry(void)
+{
+  int result = WinMain(GetModuleHandleW(NULL), NULL, NULL, SW_SHOWDEFAULT);
+  ExitProcess((UINT)result);
+}
+
+#ifndef SFX_ENTRY_ONLY
 #include "7z.h"
 #include "7zCrc.h"
 #include "CpuArch.h"
-#include "SRC/sevenzip_single.h"
+#include "sevenzip_single.h"
 #include <stdlib.h>
 
 #ifndef SFX_NO_CRC
@@ -208,3 +220,4 @@ cleanup:
   CloseHandle(file);
   return code;
 }
+#endif

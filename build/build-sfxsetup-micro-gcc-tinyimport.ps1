@@ -7,10 +7,9 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
-$source = Join-Path $root 'src\lzmacapi'
+$source = Join-Path $root 'src'
 $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10'
 $sdkLib = Join-Path $sdk "Lib\$SdkVersion\um\x86"
-$baseline = Join-Path $PSScriptRoot 'sfxsetup-crinkler-o1-32m'
 $debugSuffix = if ($DebugChecks) { '-debugchecks' } else { '' }
 $build = Join-Path $PSScriptRoot "sfxsetup-micro-gcc-oz-tinyimport$debugSuffix"
 $output = Join-Path $root "dist\SfxSetup-x86-micro-lzma-bcj-bcj2-gcc-oz-tinyimport-32m$debugSuffix.exe"
@@ -23,7 +22,7 @@ $flags = @('-Oz', '-fno-stack-protector', '-ffunction-sections',
 if ($DebugChecks) { $flags += '-DSFX_DEBUG' }
 foreach ($unit in @(
     @{ Name='SfxSetupMicro'; Path=(Join-Path $source 'SfxSetupMicro.c') },
-    @{ Name='sevenzip_single_minimal'; Path=(Join-Path $source 'SRC\sevenzip_single_minimal.c') },
+    @{ Name='sevenzip_single_minimal'; Path=(Join-Path $source 'sevenzip_single_minimal.c') },
     @{ Name='Bcj2'; Path=(Join-Path $root 'src\Lzma922\Bcj2.c') },
     @{ Name='Bra86'; Path=(Join-Path $root 'src\Lzma922\Bra86.c') }
 )) {
@@ -33,7 +32,7 @@ foreach ($unit in @(
 }
 
 $decoder = Join-Path $build 'lzma_static_x86.obj'
-& nasm -f win32 -O9 (Join-Path $source 'SRC\lzma_static_x86.asm') -o $decoder
+& nasm -f win32 -O9 (Join-Path $source 'lzma_static_x86.asm') -o $decoder
 if ($LASTEXITCODE) { throw 'NASM failed' }
 
 $objects = @(
@@ -42,7 +41,6 @@ $objects = @(
     $decoder
     (Join-Path $build 'Bcj2.obj')
     (Join-Path $build 'Bra86.obj')
-    (Join-Path $baseline 'SfxEntry.obj')
     (Join-Path $Msvc 'lib\x86\chkstk.obj')
 )
 foreach ($object in $objects) {

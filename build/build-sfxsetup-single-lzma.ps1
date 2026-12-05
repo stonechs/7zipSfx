@@ -19,12 +19,16 @@ foreach ($unit in @('Util\SfxSetup\SfxSetupSingle', '7zDecLzmaBcj')) {
     & clang-cl @flags "/Fo$object" (Join-Path $source "$unit.c")
     if ($LASTEXITCODE) { throw "clang-cl failed for $unit" }
 }
+$entryObject = Join-Path $build 'SfxEntry.obj'
+& clang-cl @flags '/DSFX_ENTRY_ONLY' "/Fo$entryObject" (Join-Path $root 'src\SfxSetupMicro.c')
+if ($LASTEXITCODE) { throw 'clang-cl failed for SfxEntry' }
 $objects = @(
     (Join-Path $build 'SfxSetupSingle.obj')
     (Join-Path $build '7zDecLzmaBcj.obj')
-    foreach ($name in @('7zAlloc','7zBuf','7zBuf2','7zCrc','7zCrcOpt','7zFile','7zIn','7zStream','Bra86','CpuArch','LzmaDec','SfxEntry')) {
+    foreach ($name in @('7zAlloc','7zBuf','7zBuf2','7zCrc','7zCrcOpt','7zFile','7zIn','7zStream','Bra86','CpuArch','LzmaDec')) {
         Join-Path $baseline "$name.obj"
     }
+    $entryObject
 )
 & $Crinkler "/OUT:$output" /SUBSYSTEM:WINDOWS /ENTRY:SfxEntry /HASHSIZE:32 /COMPMODE:SLOW @objects "$Msvc\lib\x86\chkstk.obj" "$sdk\Lib\$SdkVersion\um\x86\kernel32.lib" "$sdk\Lib\$SdkVersion\um\x86\user32.lib" "$sdk\Lib\$SdkVersion\um\x86\shell32.lib" |
     Tee-Object -FilePath (Join-Path $build 'crinkler.log')
