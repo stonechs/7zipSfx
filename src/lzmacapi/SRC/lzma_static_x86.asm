@@ -31,16 +31,16 @@ section .lzma code align=16
 global _lzma_static_x86_run
 
 ; -----------------------------------------------------------------------------
-; SFX adaptation: cdecl run(src, dst, workspace, output_size, lc, lp, pb, src_end, dst_start)
+; SFX adaptation: cdecl run(src, packed_size, dst, output_size, prop, workspace)
 ; Returns 1 at the exact output length, or 0 on truncated input / invalid match.
 ; 保存三个非易失寄存器并建立 EBP 帧后，参数槽为：
 ;   [EBP+20] src         原始 range stream 地址；入口将其推进 5 字节
-;   [EBP+24] dst         当前输出指针（解码过程中递增）
-;   [EBP+28] workspace   C 端初始化的 uint16_t 概率表首地址
+;   [EBP+24] packed_size 输入流长度
+;   [EBP+28] dst         当前输出指针（解码过程中递增）
 ;   [EBP+32] output_size 输入输出槽：先是目标长度，入口加 dst 后覆盖为停止地址
-;   [EBP+36] lc          字面量上下文属性
-;   [EBP+40] lp          字面量位置属性
-;   [EBP+44] pb          位置状态属性
+;   [EBP+36] prop        LZMA 属性编码
+;   [EBP+40] workspace   C 端初始化的 uint16_t 概率表首地址
+; lc/lp/pb、输入末地址和输出首地址由汇编在自己的栈帧中派生。
 ; LZMA state、rep0..rep3 和 previous 由汇编在当前调用栈上初始化。
 ; workspace 固定容纳最大 lc+lp=12 的概率表，并在入口由汇编填充为 1024。
 ; 输入、输出和 workspace 指针直接使用 C 调用时的参数槽，不复制到自定义槽。
@@ -58,6 +58,11 @@ global _lzma_static_x86_run
 %xdefine %1 %3 [ebp-loc_pos]
 %endif
 %endmacro
+LOC LzmaLc
+LOC LzmaLp
+LOC LzmaPb
+LOC SrcEnd
+LOC DestStart
 LOC PbMask
 LOC LpMask
 %assign loc_lp loc_pos
@@ -78,11 +83,9 @@ LOC _state
 ; 递增的当前写入指针；Src 是会随 range normalization 前进的输入指针；
 ; DestEnd 槽由入口将 output_size 加到 dst 上得到。后面直接读写参数槽更新 Src、Dest。
 %define Src dword [ebp+20]
-%define Dest dword [ebp+24]
-%define Temp dword [ebp+28]
+%define Dest dword [ebp+28]
+%define Temp dword [ebp+40]
 %define DestEnd dword [ebp+32]
-%define SrcEnd dword [ebp+48]
-%define DestStart dword [ebp+52]
 
 ; 所有路径共用此入口；概率表由调用方的 C 层初始化。
 _lzma_static_x86_run:
@@ -90,6 +93,25 @@ _lzma_static_x86_run:
 	push	esi
 	push	ebx
 	enter	0, 0
+	sub	esp, 20
+	; 从紧凑的六参数接口派生输入/输出边界和 LZMA 属性。
+	mov	eax, [ebp+20]
+	add	eax, [ebp+24]
+	mov	SrcEnd, eax
+	mov	eax, [ebp+28]
+	mov	DestStart, eax
+	add	[ebp+32], eax
+	mov	eax, [ebp+36]
+	xor	edx, edx
+	mov	ecx, 45
+	div	ecx
+	mov	LzmaPb, eax
+	mov	eax, edx
+	xor	edx, edx
+	mov	ecx, 9
+	div	ecx
+	mov	LzmaLp, eax
+	mov	LzmaLc, edx
 _start:
 	; 固定最大概率表有 2048+(768<<12) 个 uint16_t；用 REP STOSW 写入初值 1024。
 	mov	eax, 1024
@@ -98,16 +120,14 @@ _start:
 	rep stosw
 
 	; 将 C 传入的 output_size 转成目标末地址，并覆盖原参数槽，供解码循环比较。
-	mov	eax, [ebp+24]
-	add	[ebp+32], eax
 	; 位置状态掩码 pb_mask=(1<<pb)-1，后续每轮循环直接从局部变量读取。
-	mov	ecx, [ebp+44]
+	mov	ecx, LzmaPb
 	mov	eax, 1
 	shl	eax, cl
 	dec	eax
 	push	eax
 	; 字面量位置掩码 lp_mask=(1<<lp)-1，同样只计算一次。
-	mov	ecx, [ebp+40]
+	mov	ecx, LzmaLp
 	mov	eax, 1
 	shl	eax, cl
 	dec	eax
@@ -201,7 +221,7 @@ _loop:	mov	eax, Dest
 	jc	_case_rep
 	; 字面量路径。lc 决定字面量上下文中前一个字节的位移量；从 C 参数槽
 	; 读取 lc 放入 CL，执行变量移位。后续根据历史字节和已解出的高位选概率项。
-	mov	ecx, [ebp+36]
+	mov	ecx, LzmaLc
 	shl	ebx, cl
 	mov	bl, 0
 	lea	ecx, [ebx+ebx*2+2048]

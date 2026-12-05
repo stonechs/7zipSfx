@@ -56,8 +56,11 @@ static SRes ExtractOverlay(const Byte *view, size_t size, Byte **out, size_t *ou
     limit = 1u << 22;
   for (i = 0; i <= limit; ++i)
   {
-    if (view[i] == '7' && view[i + 1] == 'z' && view[i + 2] == 0xBC &&
-        view[i + 3] == 0xAF && view[i + 4] == 0x27 && view[i + 5] == 0x1C)
+    uint32_t match;
+    uint16_t tail;
+    memcpy(&match, view + i, sizeof(match));
+    memcpy(&tail, view + i + 4, sizeof(tail));
+    if (match == 0xAFBC7A37 && tail == 0x1C27)
     {
       result = sevenzip_extract_exe(view + i, size - i, out, outSize,
           fileName, fileNameSize);
