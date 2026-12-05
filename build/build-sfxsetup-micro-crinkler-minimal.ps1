@@ -3,7 +3,8 @@ param(
     [string]$Msvc = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\BuildTools\VC\Tools\MSVC\14.44.35207",
     [string]$SdkVersion = '10.0.26100.0',
     [switch]$DebugChecks,
-    [switch]$CrcBitmap
+    [switch]$CrcBitmap,
+    [switch]$Arguments
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
@@ -12,7 +13,7 @@ $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10'
 $sdkInclude = Join-Path $sdk "Include\$SdkVersion"
 $sdkLib = Join-Path $sdk "Lib\$SdkVersion\um\x86"
 $baseline = Join-Path $PSScriptRoot 'sfxsetup-crinkler-o1-32m'
-$variant = 'bcj-bcj2-args'
+$variant = if ($Arguments) { 'bcj-bcj2-arguments' } else { 'bcj-bcj2-noargs' }
 $debugSuffix = if ($DebugChecks) { '-debugchecks' } else { '' }
 $crcBitmapSuffix = if ($CrcBitmap) { '-crcbitmap' } else { '' }
 $build = Join-Path $PSScriptRoot "sfxsetup-micro-crinkler-minimal-fixed-offset-$variant$debugSuffix$crcBitmapSuffix"
@@ -25,6 +26,7 @@ $flags = @('--target=i686-pc-windows-msvc', '/nologo', '/c', '/O1', '/clang:-Oz'
     "/imsvc$sdkInclude\shared", "/imsvc$sdkInclude\um")
 if ($DebugChecks) { $flags += '/DSFX_DEBUG' }
 if ($CrcBitmap) { $flags += '/DSFX_CRC_BITMAP' }
+if ($Arguments) { $flags += '/DSFX_ARGUMENTS' }
 foreach ($unit in @('SfxSetupMicro', 'SRC\sevenzip_single_minimal')) {
     $object = Join-Path $build ((Split-Path -Leaf $unit) + '.obj')
     & clang-cl @flags "/Fo$object" (Join-Path $source "$unit.c") | Out-Host
