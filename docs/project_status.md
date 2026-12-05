@@ -159,3 +159,4 @@
 - Clang-cl `-O1 -Oz`、x86、Crinkler `/COMPMODE:SLOW /HASHSIZE:32`、普通导入链接产物为 `dist/SfxSetup-x86-micro-lzma-bcj-bcj2-minimal-fixed-offset-parseopt-crinkler-32m.exe`，3,295 B（含 16 B 拼接填充）；与同配置 3,354 B 基线相比减少 59 B。Parser C 对象 `.text` 从 1,252 B 降至 1,056 B；加上 62 B reader 后净减 134 B。
 - 验证：汇编 UINT64 单测覆盖 1–9 字节、零值、各长度最大值、混合位模式和游标推进；Release 与 `SFX_DEBUG` 构建均通过把真实归档 PackPos 改写为 9 字节编码的集成测试，解出子程序退出码 29、marker 正常、TEMP 无残留。压力测试 8/8 正向通过，覆盖 BCJ/BCJ2、x86/x64 和 16 MiB overlay；参数转发两种路径均通过。
 - 限制：旧压力脚本的负向样例继续暴露 Release 对不支持/损坏归档的非确定失败行为（部分样例留下临时文件或无法按脚本期望的错误码结束）；这与本构建关闭 Release 检查一致，负向用例不记作通过。未对其作新的行为保证。
+- 尺寸口径复核：上面的 3,295 B 是 Clang-cl + 普通导入，不能与 V0.0.2 的 GCC + TINYIMPORT 2,916 B 直接比较。用同一 GCC `-Oz` / Crinkler `/TINYIMPORT /HASHSIZE:32` 配置重编当前源码后，产物 `dist/SfxSetup-x86-micro-parser-optimization-gcc-oz-tinyimport-32m-withshell.exe` 为 2,858 B（Crinkler 2,842 B + 16 B 拼接填充），比 V0.0.2 小 58 B；BCJ/BCJ2 参数转发和 9 字节 varint 归档集成均通过。
