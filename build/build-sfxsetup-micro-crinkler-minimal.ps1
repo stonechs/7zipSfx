@@ -21,7 +21,7 @@ $output = Join-Path $root "dist\SfxSetup-x86-micro-lzma-$variant-minimal-fixed-o
 New-Item -ItemType Directory -Force $build, (Split-Path $output) | Out-Null
 
 $flags = @('--target=i686-pc-windows-msvc', '/nologo', '/c', '/O1', '/clang:-Oz',
-    '/GS-', '/Zl', '/Gy', '/DSFX_NO_CRC', '/DSFX_BCJ2', "/I$root\lzma922\C",
+    '/GS-', '/Zl', '/Gy', '/DSFX_NO_CRC', '/DSFX_BCJ2', "/I$root\src\Lzma922",
     "/imsvc$Msvc\include", "/imsvc$sdkInclude\ucrt",
     "/imsvc$sdkInclude\shared", "/imsvc$sdkInclude\um")
 if ($DebugChecks) { $flags += '/DSFX_DEBUG' }
@@ -34,15 +34,17 @@ foreach ($unit in @('SfxSetupMicro', 'SRC\sevenzip_single_minimal')) {
 }
 & nasm -f win32 -O9 (Join-Path $source 'SRC\lzma_static_x86.asm') -o (Join-Path $build 'lzma_static_x86.obj')
 if ($LASTEXITCODE) { throw 'NASM failed' }
-& clang-cl @flags "/Fo$(Join-Path $build 'Bcj2.obj')" (Join-Path $root 'lzma922\C\Bcj2.c') | Out-Host
+& clang-cl @flags "/Fo$(Join-Path $build 'Bcj2.obj')" (Join-Path $root 'src\Lzma922\Bcj2.c') | Out-Host
 if ($LASTEXITCODE) { throw 'clang-cl failed for Bcj2' }
+& clang-cl @flags "/Fo$(Join-Path $build 'Bra86.obj')" (Join-Path $root 'src\Lzma922\Bra86.c') | Out-Host
+if ($LASTEXITCODE) { throw 'clang-cl failed for Bra86' }
 
 $objects = @(
     (Join-Path $build 'SfxSetupMicro.obj')
     (Join-Path $build 'sevenzip_single_minimal.obj')
     (Join-Path $build 'lzma_static_x86.obj')
     (Join-Path $build 'Bcj2.obj')
-    (Join-Path $baseline 'Bra86.obj')
+    (Join-Path $build 'Bra86.obj')
     (Join-Path $baseline 'SfxEntry.obj')
     (Join-Path $Msvc 'lib\x86\chkstk.obj')
 )

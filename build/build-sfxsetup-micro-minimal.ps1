@@ -19,7 +19,7 @@ $output = Join-Path $root "dist\SfxSetup-x86-micro-lzma-$variant-minimal-fixed-o
 $map = Join-Path $build "SfxSetup-x86-micro-lzma-$variant-minimal.map"
 New-Item -ItemType Directory -Force $build | Out-Null
 $flags = @('--target=i686-pc-windows-msvc', '/nologo', '/c', '/O1', '/clang:-Oz', '/GS-', '/Zl', '/Gy',
-    '/DSFX_NO_CRC', "/I$root\lzma922\C",
+    '/DSFX_NO_CRC', "/I$root\src\Lzma922",
     "/imsvc$Msvc\include", "/imsvc$sdk\Include\$SdkVersion\ucrt",
     "/imsvc$sdk\Include\$SdkVersion\shared", "/imsvc$sdk\Include\$SdkVersion\um")
 if ($Bcj2) {
@@ -41,12 +41,14 @@ $decoder = Join-Path $build 'lzma_static_x86.obj'
 & nasm -f win32 -O9 (Join-Path $source 'SRC\lzma_static_x86.asm') -o $decoder
 if ($LASTEXITCODE) { throw 'NASM failed' }
 $objects += $decoder
-foreach ($unit in @('Bra86', 'SfxEntry')) {
-    $objects += Join-Path $baseline "$unit.obj"
+$filterUnits = if ($Bcj2) { @('Bra86', 'Bcj2') } else { @('Bra86') }
+foreach ($unit in $filterUnits) {
+    $object = Join-Path $build "$unit.obj"
+    & clang-cl @flags "/Fo$object" (Join-Path $root "src\Lzma922\$unit.c") | Out-Host
+    if ($LASTEXITCODE) { throw "clang-cl failed for $unit" }
+    $objects += $object
 }
-if ($Bcj2) {
-    $objects += Join-Path $baseline 'Bcj2.obj'
-}
+$objects += Join-Path $baseline 'SfxEntry.obj'
 $win = Join-Path $sdk "Lib\$SdkVersion\um\x86"
 & lld-link /machine:x86 /subsystem:windows /entry:SfxEntry /nodefaultlib /fixed /safeseh:no /opt:ref /opt:icf /merge:.lzma=.text "/out:$output" "/map:$map" @objects "$win\kernel32.lib" "$win\shell32.lib" "$PSScriptRoot\sfxsetup-x86-clang-min\msvcrt_msvc.lib"
 if ($LASTEXITCODE) { throw 'lld-link failed' }

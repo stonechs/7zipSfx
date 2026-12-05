@@ -6,7 +6,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10'
 $root = Split-Path $PSScriptRoot
-$source = Join-Path $root 'lzma922\C'
+$source = Join-Path $root 'src\Lzma922'
 $build = Join-Path $PSScriptRoot 'sfxsetup-single-lzma'
 $baseline = Join-Path $PSScriptRoot 'sfxsetup-crinkler-o1-32m'
 $output = Join-Path $root 'dist\SfxSetup-x86-crinkler-single-lzma-bcj.exe'
