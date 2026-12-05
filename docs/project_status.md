@@ -1,5 +1,70 @@
 # 7-Zip SfxSetup 构建状态
 
+## Crinkler 版本标记核实（2026-12-04）
+
+- 官方仓库手册当前标记为 Crinkler 3.0b（2026-07-30）。本机 `lower-workspace-128m` 实验工作树基于官方提交 `f74d964b`，其未提交修改将命令行版本字符串和输出格式标记改为 3.1，以区分 1 GiB 工作区格式；这只是本地实验构建，不代表官方发布了 Crinkler 3.1。
+- 因此，本状态页和构建记录中写的“Crinkler 3.1”均指该带本地修改的实验版。原始完整功能构建 `dist/SfxSetup-x86-crinkler-o1-32m.exe` 的日志明确记录为官方 Crinkler 3.0b。
+
+## 2026-12-04 原始完整功能版 Clang -Oz 构建
+
+- 使用 clang-cl 23.1.5、目标 `i686-pc-windows-msvc` 和 `-Oz` 重编原始 SfxSetup 及完整对象集；链接时使用本地 1 GiB 工作区 Crinkler 实验版（基于官方 3.0b）、普通导入、`/COMPMODE:SLOW /HASHSIZE:32`。未启用 TINYHEADER/TINYIMPORT。
+- 产物 `dist/SfxSetup-x86-full-original-oz-crinkler-32m.exe` 为 13,932 B；Crinkler 报告未压缩代码 24,587 B、数据 610 B、压缩后主体 13,523 B。PE 静态检查确认 x86。编译时 `CpuArch.c` 对旧 API `GetVersionExW` 有一条弃用警告，构建成功。
+- 为隔离链接器差异，将先前完整 O1 对象用同一实验版 Crinkler、相同 hash/compression 参数重链，得到 14,520 B。`-Oz` 构建少 588 B（约 4.1%）。本次未运行归档解压/启动测试。
+- 构建对象和日志位于 `build/sfxsetup-full-oz/`；O1 对照产物为 `dist/SfxSetup-x86-full-original-o1-crinkler-32m-gap1g-ab.exe`。
+
+## 2026-12-04 原始完整功能版 MSVC 与 Clang 体积对比
+
+- 使用 MSVC `cl.exe` 19.44.35230.0 `/O1` 重编同一组完整功能 C 源码，以本地 1 GiB 工作区 Crinkler 实验版、普通导入、`/COMPMODE:SLOW /HASHSIZE:32` 链接。MSVC 对象需要显式加入 `msvcrt.lib` 解析 `__aullshr`、`__allshl`。
+- MSVC 产物 `dist/SfxSetup-x86-full-original-msvc-o1-crinkler-32m-msvcrt.exe` 为 13,177 B，静态检查为 x86；比 Clang `-Oz` 的 13,932 B 小 755 B（5.4%），比同链接器重链的 Clang O1 对照 14,520 B 小 1,343 B（9.3%）。
+- 这是完整编译与运行库链接方案的 A/B，不是只隔离编译前端的实验；MSVC 版显式链接了 `msvcrt.lib`。本次只构建和检查 PE 头，未做运行测试。
+- 对象及链接日志位于 `build/sfxsetup-full-msvc-o1/`。
+
+## 2026-12-04 精简固定偏移版 MSVC 与 Clang 体积对比
+
+- 用 MSVC `cl.exe` 19.44.35230.0 `/O1` 重编 `SfxSetupMicro.c`、`sevenzip_single_minimal.c`、`Bcj2.c`、`Bra86.c` 和 `SfxEntry.c`；复用同一份 LZMA x86 汇编。保留 `SFX_NO_CRC`、`SFX_BCJ2`，使用本地 1 GiB 工作区 Crinkler 实验版、普通导入、`/COMPMODE:SLOW /HASHSIZE:32`，末尾追加 16 B 零填充。
+- MSVC 产物 `dist/SfxSetup-x86-micro-lzma-bcj-bcj2-args-minimal-fixed-offset-msvc-o1-32m.exe` 为 3,251 B；Clang `-O1 -Oz` 版为 3,354 B，MSVC 版少 103 B（3.07%）。PE 静态检查确认 x86，16 B 尾填充全零。
+- 本次只比较构建体积和静态 PE 头，没有运行归档解压测试。对象与 Crinkler 日志位于 `build/sfxsetup-micro-msvc-o1/`。
+
+## 2026-12-04 精简版 MinGW GCC 对象 `.text` 对比
+
+- 使用 WinLibs MinGW-w64 i686 GCC 16.2.0，目标 `i686-w64-mingw32`；分别以 `-Os` 和 `-Oz`、`-fno-stack-protector -ffunction-sections` 编译五个精简版 C 单元。GCC 对象经 `objdump` 确认为 `pe-i386` COFF。
+- 汇总每个对象所有 `.text*` 代码节：GCC `-Os` 3,636 B、GCC `-Oz` 3,540 B、MSVC `/O1` 3,599 B、Clang `-Oz` 3,539 B。GCC `-Oz` 与 Clang `-Oz` 基本相同（多 1 B），比 MSVC 少 59 B；相对 GCC `-Os` 少 96 B。
+- 仅做对象级节大小比较，没有 Crinkler 链接或运行测试。各编译器对象和 GCC `-Os`/`-Oz` 分别位于 `build/sfxsetup-micro-{clang-oz-all,msvc-o1,gcc-os,gcc-oz}/`。
+
+## 2026-12-04 GCC -Oz 精简版 Crinkler 链接
+
+- 将 GCC 16.2.0 `i686-w64-mingw32` 生成的五个 PE/COFF 对象与相同 NASM LZMA 对象交给本地 1 GiB 工作区 Crinkler 实验版，使用 `/COMPMODE:SLOW /HASHSIZE:32`、普通导入；链接未使用 TINYHEADER/TINYIMPORT，也未加入 libgcc 或额外 CRT 库。
+- Crinkler 输出 3,115 B，追加 16 B 零填充后的 SFX stub 为 3,131 B；比 Clang `-O1 -Oz` 的 3,354 B 小 223 B（6.65%），比 MSVC `/O1` 的 3,251 B 小 120 B（3.69%）。PE 静态检查为 x86，16 B 尾部为零。GCC 对象 `.text*` 总量是 3,540 B，Clang 对象为 3,539 B；Crinkler 最终体积差异来自对象整体布局和压缩结果，不是 `.text` 总量下降。
+- 本次只做链接和静态 PE 检查，没有运行归档解压测试。日志在 `build/sfxsetup-micro-gcc-oz/crinkler-gcc-oz-32m.log`。
+
+## 2026-12-04 固定偏移正式版 Crinkler 构建
+
+- 使用 `pwsh -NoProfile -File .\build\build-sfxsetup-micro-crinkler-minimal.ps1` 构建 x86 BCJ/BCJ2 参数转发版；Crinkler 3.1，`/COMPMODE:SLOW`、`/HASHSIZE:32`（32 MiB），clang-cl `-O1 -Oz`。
+- 产物 `dist/SfxSetup-x86-micro-lzma-bcj-bcj2-args-minimal-fixed-offset-crinkler-o1-32m.exe` 为 3,354 B，其中 Crinkler 输出 3,338 B，脚本追加 16 B 零填充供后续拼接归档。Crinkler 报告未压缩代码 4,451 B、数据 90 B，压缩后主体 2,973 B（其余包含 PE/启动元数据）。
+- 静态检查确认文件为 x86 MZ/PE，16 B 尾填充全零；本次未启动该产物做解压运行测试。
+
+## 2026-12-04 Crinkler 体积选项 A/B
+
+- 对同一批当前 BCJ/BCJ2 参数转发 `.obj` 使用 Crinkler 3.1 重链；表中 EXE 大小含脚本式 16 B 尾填充。基线 `/COMPMODE:SLOW /HASHSIZE:32` 为 3,354 B。
+- 普通压缩选项：`VERYSLOW/32M` 仍 3,354 B；`/HASHTRIES:500` 为 3,353 B；hash 64/128/256 MiB 分别为 3,337/3,331/3,327 B，收益递减且运行时内存要求增加。
+- 变体：`/TINYHEADER` 3,296 B；`/TINYIMPORT` 3,252 B；`TINYIMPORT+128M` 3,223 B；`TINYIMPORT+256M` 3,218 B；`TINYHEADER+TINYIMPORT` 3,189 B。
+- Crinkler 手册警告 TINYHEADER 解压复杂度为 O(n²)，大于约 1 KiB 时可能很慢；TINYIMPORT 会导入相关 DLL 的全部函数、未来系统 DLL 增加导出时可能哈希冲突，并建议同时提供普通导入构建。本轮只测链接尺寸，未运行这些变体。
+- 产物和各次 Crinkler 日志位于 `build/crinkler-ab-options/`。
+
+## 2026-12-04 Crinkler TINYHEADER 启动耗时 A/B
+
+- 用同一份 64 KiB、BCJ2+LZMA 压缩的正向测试归档，分别附加到普通 Crinkler 版和 `/TINYHEADER` 版；计时范围为隐藏启动 SFX 到父进程退出，包含归档解压、子程序启动/等待和临时文件清理。两版都返回预期退出码 23、创建启动标记且没有遗留临时文件。
+- 普通版 7 次：中位数 268.45 ms，范围 263.18–325.02 ms。TINYHEADER 版 1 次：41,617.3 ms，约为普通版中位数的 155 倍。TINYHEADER 只测一次，数值为单样本；本机端到端结果与 Crinkler 手册所述大于约 1 KiB 时 O(n²) 解压明显变慢相符。
+- 测试包装文件位于 `build/crinkler-ab-options/speed-bench/`；该结果是端到端启动耗时，不单独代表解压器耗时。
+
+## 2026-12-04 MSVC 与 LLD 链接器 A/B
+
+- 使用同一批 x86 `.obj`、相同库及关键链接选项分别链接；MSVC `link.exe` 14.44.35230.0 输出 7,168 B，LLVM `lld-link` 输出 6,656 B，MSVC 版大 512 B。
+- 两者 `.text` 原始大小同为 0x1200；MSVC `.rdata` 虚拟大小为 0x438，LLD 为 0x2FE。314 B 差异由 28 B Debug Directory 记录、24 B `.rdata$voltmd` volatile metadata、252 B `.rdata$zzzdbg` 链接器 section/debug 元数据，以及 MSVC `.idata` 比 LLD 多 10 B 组成。MSVC 的 `.rdata` 因此跨过 0x400，原始节大小从 0x400 增至 0x600，造成 512 B 文件差异。MSVC `.text` 虚拟大小另多 6 B，但没有改变其原始节大小。
+- 以 `/EMITVOLATILEMETADATA:NO` 再链接后，`.rdata$voltmd` 消失，`.rdata$zzzdbg` 缩小 24 B，`.rdata` 虚拟大小减少 48 B 至 0x408；文件仍为 7,168 B，因为原始节仍需按 0x200 对齐到 0x600。
+- 依据现成案例尝试 `/EMITPOGOPHASEINFO`：本机 link.exe 14.44.35230.0 接受该未列入 `link.exe /?` 的选项，Debug Directory 和 `.rdata$zzzdbg` 消失，MSVC 版降至 6,656 B，`.rdata` 虚拟大小为 0x320、原始大小为 0x400。再加 `/EMITVOLATILEMETADATA:NO` 后虚拟大小为 0x308，但文件仍是 6,656 B。单独 `/DEBUG:NONE` 不会去掉 POGO 记录。
+- 仅做链接和 PE 节表静态比较，未运行两个产物。
+
 ## 2026-12-04 固定偏移解析与 Debug 校验开关
 
 - 将固定布局实验整理到正式 `src/lzmacapi/SRC/sevenzip_single_minimal.c`：LZMA/BCJ/BCJ2 coder 属性按偏移读取，BCJ2 连接表按已知长度跳过；`SFX_DEBUG` 控制归档、分配和解码结果校验，默认 Release 不生成这些检查。
@@ -70,3 +135,18 @@
 - 纯 LZMA 打包示例为 `7z a -t7z -mhc=off -mf=off -m0=LZMA one.7z app.exe`。BCJ + LZMA 用 `-m0=BCJ -m1=LZMA`。先生成归档，再按裸 stub、归档的顺序拼成最终 EXE。
 - 1 GiB 工作区布局，x86 ImageBase `0x00400000`。Crinkler 输出 11,554 B，构建脚本补 16 字节零用于隔开解码尾部与附加归档。可直接拼包的 stub 为 11,570 B，比 14,520 B 的基准少 2,950 B（20.3%）。链接后的未压缩代码从 25,819 B 降到 20,395 B。详细数字见 `build/sfxsetup-single-lzma/crinkler.log`。
 - Windows 调试进程回归用一个已知只返回 0 的 EXE 测试。纯 LZMA 和 BCJ + LZMA 均退出 0。多文件退出 3，LZMA2、BCJ2 和 Copy 均退出 68（64 + SDK 的 4，即不支持的方法）。隔离 TEMP 下无残留子目录。
+
+## 2026-12-04 GCC -Oz 关闭展开表、栈探测和基址重定位实验
+
+- 新建隔离对象目录 `build/sfxsetup-micro-gcc-oz-nounwind-noprobe/`，C 源以 GCC 16.2.0 `-Oz -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-stack-protector -fno-stack-clash-protection -mno-stack-arg-probe` 编译；保留原有 `SFX_NO_CRC`、`SFX_BCJ2` 和函数节选项。
+- 四个重编 C 对象的 `.eh_frame` 消失，未发现 `__chkstk` / `alloca_probe` 引用。基线也没有栈探测 helper；关闭探测选项没有对应代码可省。Crinkler 基线和新产物均无 Base Relocation Directory，`DllCharacteristics=0`，因此基址重定位已不存在，无额外链接选项可省。
+- Crinkler `Uncompressed Code` 从 4,323 B 降至 3,955 B，`Data` 保持 50 B；加 16 B 尾填充后的 EXE 从 3,131 B 降至 3,030 B，减少 101 B。产物 `dist/SfxSetup-x86-micro-lzma-bcj-bcj2-args-minimal-fixed-offset-gcc-oz-nounwind-all-noprobe-32m.exe`。已做对象节、导入符号及 PE 目录静态检查，未运行解压/启动测试。
+- COFF 对象内部的链接重定位记录仍然保留，Crinkler 需要它们在链接时修正符号地址；这与最终 PE 的基址重定位表不同。
+
+## 2026-12-04 GCC -Oz Crinkler TINYIMPORT 对照
+
+- 基于关闭展开表/栈探测的 GCC 对象，以相同 `/COMPMODE:SLOW /HASHSIZE:32` 参数重链，仅增加 `/TINYIMPORT`；Crinkler 日志确认 `Tiny import: YES`。
+- 普通导入版 Crinkler 输出 3,014 B；TINYIMPORT 版输出 2,900 B。均加 16 B 拼接填充后，分别为 3,030 B 和 2,916 B，TINYIMPORT 再减少 114 B（3.76%）。未覆盖普通导入产物。
+- 回归测试 8/8 正向用例通过，覆盖 BCJ/BCJ2、x86/x64、16 MiB overlay、子程序退出码及 TEMP 清理。负向归档不要求固定错误码；release 可快速失败或崩溃。无归档退出 81，多文件快速非零退出，坏版本崩溃。
+- LZMA2、Copy、非 EXE 文件名和 BZip2 负向包在 TINYIMPORT 版 60 秒内未结束，并各留下一个 `7z*.tmp`；普通导入版对照中 LZMA2 同样超时，Copy/BZip2 快速退出，非 EXE 文件名退出 0。当前无遗留 SFX/子程序进程。该行为与普通导入版有差异，记录为未解决限制。
+- 测试记录：`build/verify-tinyimport-pressure-20261204-absolute/20261204-192713/results.csv` 和 `build/verify-tinyimport-negative-baseline-20261204/results.csv`。TINYIMPORT 使用导出名哈希解析导入，仍有导出变化或哈希冲突的兼容性风险。
