@@ -83,31 +83,53 @@ static int lzma_props(const uint8_t **p, const uint8_t *end, unsigned *prop)
 
 #ifdef SFX_BCJ2
 static int bcj2_decode_streams(const uint8_t *data, const size_t *packed,
-                              size_t main, unsigned prop,
-                              uint8_t *out, size_t total,
+                              const size_t *sizes, const unsigned *props,
+                              unsigned coders, uint8_t *out, size_t total,
                               void *prob)
 {
     const uint8_t *s1 = data + packed[0];
     const uint8_t *s2 = s1 + packed[1];
     const uint8_t *s3 = s2 + packed[2];
-    size_t calls = packed[1], jumps = packed[2], control_size = packed[3];
-    uint8_t *main_out;
+    const uint8_t *call = s1, *jump = s2, *control = s3;
+    size_t main = coders == 4 ? sizes[2] : sizes[0];
+    size_t calls = coders == 4 ? sizes[1] : packed[1];
+    size_t jumps = coders == 4 ? sizes[0] : packed[2];
+    size_t control_size = coders == 4 ? packed[1] : packed[3];
+    uint8_t *scratch = NULL, *main_out;
     int result = SZ_OK;
-    SFX_CHECK(!((calls | jumps) & 3) && main <= total &&
-              calls <= total - main && jumps == total - main - calls &&
-              control_size >= 5, SZ_ERROR_DATA);
-    main_out = out + calls + jumps;
+    SFX_CHECK(main <= total && calls <= (size_t)-1 - jumps &&
+              control_size >= 5,
+              SZ_ERROR_DATA);
+    main_out = out + (total - main);
     SFX_CHECK(packed[0] >= 5 && !*data, SZ_ERROR_DATA);
-    result = lzma_static_x86_run(data, packed[0], main_out, main, prop, prob);
+    result = lzma_static_x86_run(data, packed[0], main_out, main,
+                                 props[coders == 4 ? 2 : 0], prob);
     SFX_CHECK(result, SZ_ERROR_DATA);
-    result = Bcj2_Decode(main_out, main, s1, calls, s2, jumps,
-                         s3, control_size, out, total);
+    if (coders == 4) {
+        scratch = malloc(calls + jumps ? calls + jumps : 1);
+        SFX_CHECK(scratch != NULL, SZ_ERROR_MEM);
+        result = lzma_static_x86_run(s2, packed[2], scratch, calls,
+                                     props[1], prob);
+        SFX_CHECK(result, SZ_ERROR_DATA);
+        result = lzma_static_x86_run(s3, packed[3], scratch + calls, jumps,
+                                     props[0], prob);
+        SFX_CHECK(result, SZ_ERROR_DATA);
+        call = scratch;
+        jump = scratch + calls;
+        control = s1;
+    }
+    result = Bcj2_Decode(main_out, main, call, calls, jump, jumps,
+                         control, control_size, out, total);
 #ifdef SFX_DEBUG
-    return result;
+    if (result != SZ_OK) {
+        free(scratch);
+        return result;
+    }
 #else
-    (void)result;
-    return SZ_OK;
+    result = SZ_OK;
 #endif
+    free(scratch);
+    return result;
 }
 #endif
 
@@ -118,8 +140,8 @@ int sevenzip_extract_exe(const uint8_t *archive, size_t total,
     const uint8_t *p, *end, *packed_data, *name_data;
     uint32_t next_offset, next_size;
     size_t pack_pos, num_packed, packed[STREAMS_MAX];
-    size_t sizes[2], unpacked, count, name_bytes, units, i;
-    unsigned prop;
+    size_t sizes[4], unpacked, count, name_bytes, units, i;
+    unsigned prop[3];
     int has_crc, result = SZ_ERROR_DATA, ok;
     unsigned tag;
     uint8_t *out;
@@ -177,7 +199,7 @@ int sevenzip_extract_exe(const uint8_t *archive, size_t total,
     SFX_CHECK(p != end && *p == 1, SZ_ERROR_UNSUPPORTED); ++p;
     SFX_CHECK(p != end && *p == 0, SZ_ERROR_UNSUPPORTED); ++p;
     count = VAR32(p);
-    ok = lzma_props(&p, end, &prop);
+    ok = lzma_props(&p, end, prop);
     SFX_CHECK(ok, SZ_ERROR_UNSUPPORTED);
 #ifdef SFX_TRACE
     sfx_parser_stage = 4;
@@ -185,12 +207,22 @@ int sevenzip_extract_exe(const uint8_t *archive, size_t total,
 
 #ifdef SFX_BCJ2
     if (num_packed == 4) {
-        SFX_CHECK(count == 2, SZ_ERROR_UNSUPPORTED);
-        /* 固定支持 BCJ2 + 单个 LZMA coder 的四条 packed 流布局。 */
-        SFX_CHECK((size_t)(end - p) >= 13, SZ_ERROR_DATA);
+        SFX_CHECK(count == 2 || count == 4, SZ_ERROR_UNSUPPORTED);
+        if (count == 4) {
+            /* 额外两个 LZMA coder 属性分别位于两个 10 字节描述块的 +5。 */
+            SFX_CHECK((size_t)(end - p) >= 37 &&
+                      le32(p) == 0x01010323 && p[4] == 5 && p[5] < 225 &&
+                      le32(p + 10) == 0x01010323 && p[14] == 5 &&
+                      p[15] < 225, SZ_ERROR_UNSUPPORTED);
+            prop[1] = p[5];
+            prop[2] = p[15];
+            p += 20;
+        }
+        /* BCJ2 coder ID 后按该已知拓扑跳过其流数/连接信息。 */
+        SFX_CHECK((size_t)(end - p) >= (count == 2 ? 13 : 17), SZ_ERROR_DATA);
         SFX_CHECK(le32(p) == 0x01030314 && p[4] == 0x1b && p[5] == 4 &&
                   p[6] == 1, SZ_ERROR_UNSUPPORTED);
-        p += 13;
+        p += count == 2 ? 13 : 17;
     } else
 #endif
     {
@@ -209,6 +241,12 @@ int sevenzip_extract_exe(const uint8_t *archive, size_t total,
     /* UnpackSize list: one output per coder, then optional substream CRCs. */
     SFX_CHECK(p != end && *p == 12, SZ_ERROR_DATA); ++p;
     sizes[0] = VAR32(p);
+#ifdef SFX_BCJ2
+    if (num_packed == 4 && count == 4) {
+        sizes[1] = VAR32(p);
+        sizes[2] = VAR32(p);
+    }
+#endif
     unpacked = sizes[0];
     if (count > 1) {
         unpacked = VAR32(p);
@@ -306,14 +344,14 @@ int sevenzip_extract_exe(const uint8_t *archive, size_t total,
 #endif
 #ifdef SFX_BCJ2
     if (num_packed == 4)
-        result = bcj2_decode_streams(packed_data, packed, sizes[0], prop,
-                                     out, unpacked, prob);
+        result = bcj2_decode_streams(packed_data, packed, sizes, prop,
+                                     (unsigned)count, out, unpacked, prob);
     else
 #endif
     {
         SFX_CHECK(packed[0] >= 5 && !*packed_data, SZ_ERROR_DATA);
         ok = lzma_static_x86_run(packed_data, packed[0], out,
-                                 sizes[0], prop, prob);
+                                 sizes[0], prop[0], prob);
         SFX_CHECK(ok, SZ_ERROR_DATA);
         if (count == 2) {
             UInt32 state;
