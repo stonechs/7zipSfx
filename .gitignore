@@ -4,6 +4,7 @@
 /dist/
 /4test/
 /work/
+/upstream/
 
 # Compiled and temporary files
 *.exe
