@@ -1,5 +1,5 @@
 param(
-    [string]$Crinkler = 'D:\2026work\experiments\lower-workspace-128m\build\Win32\Release\Crinkler\Crinkler.exe',
+    [string]$Crinkler = 'D:\2026work\7zipSfx\tools\Crinkler.exe',
     [string]$Msvc = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\BuildTools\VC\Tools\MSVC\14.44.35207",
     [string]$SdkVersion = '10.0.26100.0',
     [switch]$DebugChecks,

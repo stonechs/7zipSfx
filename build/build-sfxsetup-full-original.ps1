@@ -1,7 +1,8 @@
 param(
-    [string]$Crinkler = 'D:\2026work\experiments\lower-workspace-128m\build\Win32\Release\Crinkler\Crinkler.exe',
+    [string]$Crinkler = 'D:\2026work\7zipSfx\tools\Crinkler.exe',
     [string]$Msvc = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\BuildTools\VC\Tools\MSVC\14.44.35207",
-    [string]$SdkVersion = '10.0.26100.0'
+    [string]$SdkVersion = '10.0.26100.0',
+    [string]$Version = 'V1.1.0'
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
@@ -9,7 +10,7 @@ $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10'
 $sdkInclude = Join-Path $sdk "Include\$SdkVersion"
 $sdkLib = Join-Path $sdk "Lib\$SdkVersion\um\x86"
 $build = Join-Path $PSScriptRoot 'sfxsetup-full-original-oz'
-$output = Join-Path $root 'dist\SfxSetup-x86-full-original-oz-crinkler-32m.exe'
+$output = Join-Path $root "dist\$Version\SfxSetup-x86-full-original-oz-crinkler-32m.exe"
 New-Item -ItemType Directory -Force $build, (Split-Path $output) | Out-Null
 
 $flags = @('--target=i686-pc-windows-msvc', '/nologo', '/c', '/O1', '/clang:-Oz',

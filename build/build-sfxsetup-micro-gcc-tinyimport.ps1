@@ -1,8 +1,9 @@
 param(
     [string]$Gcc = 'D:\tools\winlibs-i686\toolchain\mingw32\bin\i686-w64-mingw32-gcc.exe',
-    [string]$Crinkler = 'D:\2026work\experiments\lower-workspace-128m\build\Win32\Release\Crinkler\Crinkler.exe',
+    [string]$Crinkler = 'D:\2026work\7zipSfx\tools\Crinkler.exe',
     [string]$Msvc = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\BuildTools\VC\Tools\MSVC\14.44.35207",
     [string]$SdkVersion = '10.0.26100.0',
+    [string]$Version = 'V1.1.0',
     [switch]$DebugChecks
 )
 $ErrorActionPreference = 'Stop'
@@ -12,7 +13,8 @@ $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10'
 $sdkLib = Join-Path $sdk "Lib\$SdkVersion\um\x86"
 $debugSuffix = if ($DebugChecks) { '-debugchecks' } else { '' }
 $build = Join-Path $PSScriptRoot "sfxsetup-micro-gcc-oz-tinyimport$debugSuffix"
-$output = Join-Path $root "dist\SfxSetup-x86-micro-lzma-bcj-bcj2-gcc-oz-tinyimport-32m$debugSuffix.exe"
+$outputDir = if ($DebugChecks) { $build } else { Join-Path $root "dist\$Version" }
+$output = Join-Path $outputDir "SfxSetup-x86-micro-lzma-bcj-bcj2-gcc-oz-tinyimport-32m$debugSuffix.exe"
 New-Item -ItemType Directory -Force $build, (Split-Path $output) | Out-Null
 
 $flags = @('-Oz', '-fno-stack-protector', '-ffunction-sections',

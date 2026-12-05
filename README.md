@@ -21,7 +21,7 @@ pwsh -NoProfile -File .\build\build-sfxsetup-paired.ps1
 
   ```text
   7z a -t7z -mx=9 -m0=LZMA package.7z app.exe
-  copy /b SfxSetup-x86-micro-lzma-bcj-bcj2-gcc-oz-tinyimport-32m.exe+package.7z Setup.exe
+  copy /b .\dist\V1.1.0\SfxSetup-x86-micro-lzma-bcj-bcj2-gcc-oz-tinyimport-32m.exe+package.7z Setup.exe
   ```
 
   已测样例中，7-Zip 的 `-mx=5` 自动生成 BCJ + LZMA，`-mx=9` 自动生成 BCJ2 + 3×LZMA。
@@ -30,8 +30,8 @@ pwsh -NoProfile -File .\build\build-sfxsetup-paired.ps1
 
 | 构建 | 当前文件 | 大小 |
 |---|---|---:|
-| 极简版 | `dist/SfxSetup-x86-micro-lzma-bcj-bcj2-gcc-oz-tinyimport-32m.exe` | **2,741 B** |
-| 全功能版 | `dist/SfxSetup-x86-full-original-oz-crinkler-32m.exe` | 13,943 B |
+| 极简版 | `dist/V1.1.0/SfxSetup-x86-micro-lzma-bcj-bcj2-gcc-oz-tinyimport-32m.exe` | **2,741 B** |
+| 全功能版 | `dist/V1.1.0/SfxSetup-x86-full-original-oz-crinkler-32m.exe` | 13,943 B |
 
 极简版大小包含 stub 末尾用于 LZMA 解码的 16 字节填充，不包含追加的 7z 归档；最终安装包大小为 stub 与归档大小之和。极简构建使用 GCC `-Oz`、Crinkler 3.1 `TINYIMPORT`、32 MiB hash。`TINYIMPORT` 会以较小的导入表示换取兼容性限制。
 

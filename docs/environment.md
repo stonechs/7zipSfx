@@ -2,6 +2,12 @@
 
 核验日期：2026-12-05。版本验证均在 x86 Windows 下进行；旧版二进制及其测试产物放在被 Git 忽略的 `build/7zip-version-matrix/`，不写入系统安装目录。
 
+## SFX 构建工具
+
+- Crinkler 3.1：`tools/Crinkler.exe`，2026-12-05 调用 `build-sfxsetup-paired.ps1` 实测成功；正式配对构建脚本均默认使用该项目内路径。
+- GCC i686：`D:\tools\winlibs-i686\toolchain\mingw32\bin\i686-w64-mingw32-gcc.exe`，`-Oz`、TinyImport、Crinkler 32 MiB hash。
+- Clang-cl：随 Visual Studio 2022 Build Tools 安装，用于全功能版 x86 构建。
+
 | 自报版本 | 测试程序 | 官方来源 | 下载包 SHA-256 |
 |---|---|---|---|
 | 3.12 | `build/7zip-version-matrix/3.13/7za.exe` | [SourceForge 7z313.exe](https://sourceforge.net/projects/sevenzip/files/7-Zip/3.13/7z313.exe/download)；安装包目录标为 3.13，但其中控制台 7za 自报 3.12 | `7z313.exe`: `AB89957FB284DB9110297F20BDF6689852A6A18E0513A684326EEC05B23228AD` |
