@@ -20,7 +20,12 @@
 #define kNumMoveBits 5
 
 #define RC_READ_BYTE (*buffer++)
+/* Release SFX assumes a valid archive; keep input bounds checks in debug builds. */
+#ifdef SFX_DEBUG
 #define RC_TEST { if (buffer == bufferLim) return SZ_ERROR_DATA; }
+#else
+#define RC_TEST
+#endif
 #define RC_INIT2 code = 0; range = 0xFFFFFFFF; \
   { int i; for (i = 0; i < 5; i++) { RC_TEST; code = (code << 8) | RC_READ_BYTE; }}
 
@@ -52,8 +57,10 @@ int Bcj2_Decode(
   bufferLim = buffer + size3;
   RC_INIT2
 
+#ifdef SFX_DEBUG
   if (outSize == 0)
     return SZ_OK;
+#endif
 
   for (;;)
   {
@@ -101,32 +108,46 @@ int Bcj2_Decode(
       if (b == 0xE8)
       {
         v = buf1;
+#ifdef SFX_DEBUG
         if (size1 < 4)
           return SZ_ERROR_DATA;
+#endif
         buf1 += 4;
         size1 -= 4;
       }
       else
       {
         v = buf2;
+#ifdef SFX_DEBUG
         if (size2 < 4)
           return SZ_ERROR_DATA;
+#endif
         buf2 += 4;
         size2 -= 4;
       }
       dest = (((UInt32)v[0] << 24) | ((UInt32)v[1] << 16) |
           ((UInt32)v[2] << 8) | ((UInt32)v[3])) - ((UInt32)outPos + 4);
       outBuf[outPos++] = (Byte)dest;
+#ifdef SFX_DEBUG
       if (outPos == outSize)
         break;
+#endif
       outBuf[outPos++] = (Byte)(dest >> 8);
+#ifdef SFX_DEBUG
       if (outPos == outSize)
         break;
+#endif
       outBuf[outPos++] = (Byte)(dest >> 16);
+#ifdef SFX_DEBUG
       if (outPos == outSize)
         break;
+#endif
       outBuf[outPos++] = prevByte = (Byte)(dest >> 24);
     }
   }
+#ifdef SFX_DEBUG
   return (outPos == outSize) ? SZ_OK : SZ_ERROR_DATA;
+#else
+  return SZ_OK;
+#endif
 }

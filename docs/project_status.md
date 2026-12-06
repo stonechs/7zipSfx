@@ -235,3 +235,10 @@
 - 配对构建默认输出到 `dist/V1.1.0/`，可通过 `-Version` 指定目标版本；调试检查版输出在 `build/`，避免混入交付目录。
 - 删除 `dist/` 根目录中 47 个非正式版本旧 EXE。正式产物从版本子目录引用。
 - 将五个构建脚本的 Crinkler 默认路径改为 `tools/Crinkler.exe`。用 Crinkler 3.1 重跑配对构建成功；极简版 2,741 B、全功能版 13,943 B，两者 SHA-256 与此前交付件相同。
+
+## 2026-12-06 BCJ2 边界检查 Debug 隔离实验
+
+- 将 BCJ2 控制流输入边界、CALL/JUMP 流剩余长度、输出缓冲区和最终输出长度检查限定在 `SFX_DEBUG`；Release 假定输入是有效 7z 归档，损坏数据可能越界或崩溃。
+- GCC `-Oz`、Crinkler TinyImport/32 MiB 相同配置下，`Bcj2_Decode` 的 `.text` 从 676 B 降到 536 B；Crinkler 未压缩代码从 3,616 B 降至 3,472 B。
+- 加 16 B 拼接填充后，精简版从 2,741 B 降至 2,672 B，少 69 B（约 2.5%）。DebugChecks 版编译成功，大小 3,366 B。
+- 正向回归 8/8 通过：7 个 BCJ2+LZMA 包和 1 个 BCJ+LZMA 包，退出码、标记、文件名和 TEMP 清理正确。现有样例没有区分 BCJ2 两 coder/四 coder 拓扑，因此本次没有单独确认四 coder 路径；未运行负向归档。实验产物在 `build/bcj2-bounds-release-test.exe`，正式 `dist/V1.1.0` 未改动。
