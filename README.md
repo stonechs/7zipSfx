@@ -15,13 +15,13 @@ pwsh -NoProfile -File .\build\build-sfxsetup-paired.ps1
 - 归档必须是 7z，且只包含一个根目录下的 `.exe`。
 - 仅支持 LZMA1；可选 x86 BCJ，或 BCJ2。BCJ2 支持 4 条打包流及 2-coder、4-coder 两种已实现拓扑。
 - 不支持多文件归档、目录路径、加密归档、LZMA2 或其他压缩算法。
-- Release 构建不校验归档 CRC，不支持 CRC bitmap；默认不向解出的程序转发命令行参数。
+- Release 构建不校验归档 CRC，不支持 CRC bitmap；默认不向解出的程序转发命令行参数。Release 假定归档有效，损坏归档可能崩溃；需要检查时使用 DebugChecks 构建。
 - 归档签名只在 stub 后 4 MiB 范围内查找；归档和解出文件上限为 1 GiB。
 - 压缩软件可只指定 LZMA 和压缩级别，其余选项保持 7-Zip 默认。例如：
 
   ```text
   7z a -t7z -mx=9 -m0=LZMA package.7z app.exe
-  copy /b .\dist\V1.1.0\SfxSetup-x86-micro-lzma-bcj-bcj2-gcc-oz-tinyimport-32m.exe+package.7z Setup.exe
+  copy /b .\dist\V1.2.0\SfxSetup-x86-micro-lzma-bcj-bcj2-gcc-oz-tinyimport-32m.exe+package.7z Setup.exe
   ```
 
   已测样例中，7-Zip 的 `-mx=5` 自动生成 BCJ + LZMA，`-mx=9` 自动生成 BCJ2 + 3×LZMA。
@@ -30,8 +30,8 @@ pwsh -NoProfile -File .\build\build-sfxsetup-paired.ps1
 
 | 构建 | 当前文件 | 大小 |
 |---|---|---:|
-| 极简版 | `dist/V1.1.0/SfxSetup-x86-micro-lzma-bcj-bcj2-gcc-oz-tinyimport-32m.exe` | **2,741 B** |
-| 全功能版 | `dist/V1.1.0/SfxSetup-x86-full-original-oz-crinkler-32m.exe` | 13,943 B |
+| 极简版 | `dist/V1.2.0/SfxSetup-x86-micro-lzma-bcj-bcj2-gcc-oz-tinyimport-32m.exe` | **2,604 B** |
+| 全功能版 | `dist/V1.2.0/SfxSetup-x86-full-original-oz-crinkler-32m.exe` | 13,817 B |
 
 极简版大小包含 stub 末尾用于 LZMA 解码的 16 字节填充，不包含追加的 7z 归档；最终安装包大小为 stub 与归档大小之和。极简构建使用 GCC `-Oz`、Crinkler 3.1 `TINYIMPORT`、32 MiB hash。`TINYIMPORT` 会以较小的导入表示换取兼容性限制。
 
@@ -44,6 +44,7 @@ pwsh -NoProfile -File .\build\build-sfxsetup-paired.ps1
 - `src/Lzma922/`：7-Zip LZMA SDK 9.22 C 源码副本；SDK 源文件保留 Igor Pavlov 的公有领域声明。
 - `src/SfxSetupMicro.c`：基于 7-Zip `SfxSetup.c` 的专用启动 stub，并包含 Crinkler 入口包装器。
 - `src/sevenzip_single_minimal.c`：从 smolnes 的 `src/lzmacapi` 解码器实现改造而来，针对本项目的单文件 7z 布局做精简解析。
+- `src/bcj86_decode.asm`：极简版专用 x86 BCJ 解码器，针对完整输出块、`ip=0` 和初始状态为 0 的调用方式优化；不替代 SDK 通用 `x86_Convert`。
 - `src/lzma_static_x86.asm`：源自 Ilya Kurdyukov 的 `micro-lzmadec` x86 静态解码器，按本项目接口修改；适用的 CC BY 3.0 声明见 [`src/NOTICE.md`](src/NOTICE.md)。
 
 极简版的解析器按固定归档布局工作，只保证上述支持范围。要创建通用 7z 自解压安装包，请使用全功能版并按具体压缩方法验证。

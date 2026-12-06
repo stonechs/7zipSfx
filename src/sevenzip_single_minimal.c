@@ -1,6 +1,5 @@
 /* 固定为单文件、普通 7z Header 的 BCJ / BCJ2 SFX 解码入口。 */
 #include "sevenzip_single.h"
-#include "Bra.h"
 #ifdef SFX_BCJ2
 #include "Bcj2.h"
 #define STREAMS_MAX 4
@@ -22,6 +21,7 @@ size_t sfx_parser_offset;
 
 extern int __cdecl lzma_static_x86_run(const uint8_t *, size_t, uint8_t *,
     size_t, unsigned, void *);
+extern void __cdecl x86_Decode(uint8_t *, size_t);
 
 static uint32_t le32(const uint8_t *p)
 {
@@ -354,9 +354,7 @@ int sevenzip_extract_exe(const uint8_t *archive, size_t total,
                                  sizes[0], prop[0], prob);
         SFX_CHECK(ok, SZ_ERROR_DATA);
         if (count == 2) {
-            UInt32 state;
-            x86_Convert_Init(state);
-            x86_Convert(out, unpacked, 0, &state, 0);
+            x86_Decode(out, unpacked);
         }
         result = SZ_OK;
     }

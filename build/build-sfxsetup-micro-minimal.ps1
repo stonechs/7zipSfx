@@ -40,7 +40,11 @@ $decoder = Join-Path $build 'lzma_static_x86.obj'
 & nasm -f win32 -O9 (Join-Path $source 'lzma_static_x86.asm') -o $decoder
 if ($LASTEXITCODE) { throw 'NASM failed' }
 $objects += $decoder
-$filterUnits = if ($Bcj2) { @('Bra86', 'Bcj2') } else { @('Bra86') }
+$bcjDecoder = Join-Path $build 'bcj86_decode.obj'
+& nasm -f win32 -O9 (Join-Path $source 'bcj86_decode.asm') -o $bcjDecoder
+if ($LASTEXITCODE) { throw 'NASM failed for BCJ decoder' }
+$objects += $bcjDecoder
+$filterUnits = if ($Bcj2) { @('Bcj2') } else { @() }
 foreach ($unit in $filterUnits) {
     $object = Join-Path $build "$unit.obj"
     & clang-cl @flags "/Fo$object" (Join-Path $root "src\Lzma922\$unit.c") | Out-Host

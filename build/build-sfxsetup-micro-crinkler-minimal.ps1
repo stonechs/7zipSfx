@@ -33,17 +33,18 @@ foreach ($unit in @('SfxSetupMicro', 'sevenzip_single_minimal')) {
 }
 & nasm -f win32 -O9 (Join-Path $source 'lzma_static_x86.asm') -o (Join-Path $build 'lzma_static_x86.obj')
 if ($LASTEXITCODE) { throw 'NASM failed' }
+$bcjDecoder = Join-Path $build 'bcj86_decode.obj'
+& nasm -f win32 -O9 (Join-Path $source 'bcj86_decode.asm') -o $bcjDecoder
+if ($LASTEXITCODE) { throw 'NASM failed for BCJ decoder' }
 & clang-cl @flags "/Fo$(Join-Path $build 'Bcj2.obj')" (Join-Path $root 'src\Lzma922\Bcj2.c') | Out-Host
 if ($LASTEXITCODE) { throw 'clang-cl failed for Bcj2' }
-& clang-cl @flags "/Fo$(Join-Path $build 'Bra86.obj')" (Join-Path $root 'src\Lzma922\Bra86.c') | Out-Host
-if ($LASTEXITCODE) { throw 'clang-cl failed for Bra86' }
 
 $objects = @(
     (Join-Path $build 'SfxSetupMicro.obj')
     (Join-Path $build 'sevenzip_single_minimal.obj')
     (Join-Path $build 'lzma_static_x86.obj')
     (Join-Path $build 'Bcj2.obj')
-    (Join-Path $build 'Bra86.obj')
+    $bcjDecoder
     (Join-Path $Msvc 'lib\x86\chkstk.obj')
 )
 foreach ($object in $objects) {
