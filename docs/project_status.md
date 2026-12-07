@@ -294,4 +294,4 @@
 - 将 `lc/lp/pb` 存为字节槽，复用已消费的 `packed_size` 与 `prop` 参数槽存输入末地址、输出起点；保留一个字节填充，让 Range/Code 和其余 dword 状态仍按 4 字节对齐。局部栈深从 56 B 降至 40 B。
 - GCC `-Oz` + Crinkler TinyImport/32 MiB 构建：精简版 **2,106 B**，比 V1.2.3 少 2 B；全功能版 **13,999 B**，大小不变。
 - 正向压力测试：精简版 8/8、全功能版 8/8；另用 16 MiB BCJ2+LZMA 数据做 5 组交错计时，每组 30 次完整解码，候选中位数约慢 0.9%。
-- 测试 CSV：`build/sfx-pressure-v124-micro/20261207-081404/results.csv`、`build/sfx-pressure-v124-full/20261207-081430/results.csv`。交付件和 SHA-256 清单位于 `dist/V1.2.4/`；本地提交后在此记录提交号，未推送远程。
+- 测试 CSV：`build/sfx-pressure-v124-micro/20261207-081404/results.csv`、`build/sfx-pressure-v124-full/20261207-081430/results.csv`。交付件和 SHA-256 清单位于 `dist/V1.2.4/`；本地提交：`d810a57`；未推送远程。
