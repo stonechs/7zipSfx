@@ -40,12 +40,12 @@ global _lzma_static_x86_run
 ;   [EBP+32] output_size 输入输出槽：先是目标长度，入口加 dst 后覆盖为停止地址
 ;   [EBP+36] prop        LZMA 属性编码
 ;   [EBP+40] workspace   C 端初始化的 uint16_t 概率表首地址
-; lc/lp/pb、输入末地址和输出首地址由汇编在自己的栈帧中派生。
+; lc/lp/pb 使用 1 字节栈槽；输入末地址复用 packed_size 参数槽，输出首地址复用 prop 参数槽。
 ; LZMA state、rep0..rep3 和 previous 由汇编在当前调用栈上初始化。
 ; workspace 固定容纳最大 lc+lp=12 的概率表，并在入口由汇编填充为 1024。
 ; 输入、输出和 workspace 指针直接使用 C 调用时的参数槽，不复制到自定义槽。
 ; LOC 宏以 EBP 为基准向负偏移分配 4 字节工作变量。核心栈帧变量布局：
-;   依次保存 PbMask、LpMask、Code、Range、rep0..rep3 和 LZMA state。
+;   保存 lc/lp/pb、PbMask、LpMask、Code、Range、rep0..rep3 和 LZMA state；边界值复用已不再需要的参数槽。
 ; 这些变量在当前调用的栈上；workspace 只保存概率模型表。LOC 的可选参数
 ; 可指定变量占用字节数及访问类型，也可用 none 省略显式类型；本文件使用
 ; 默认的 4 字节 dword 变量和 EBP 基址。
@@ -58,11 +58,12 @@ global _lzma_static_x86_run
 %xdefine %1 %3 [ebp-loc_pos]
 %endif
 %endmacro
-LOC LzmaLc
-LOC LzmaLp
-LOC LzmaPb
-LOC SrcEnd
-LOC DestStart
+LOC LzmaLc, 1, byte
+LOC LzmaLp, 1, byte
+LOC LzmaPb, 1, byte
+LOC _stackalign, 1, none
+%define SrcEnd dword [ebp+24]
+%define DestStart dword [ebp+36]
 LOC PbMask
 LOC LpMask
 %assign loc_lp loc_pos
@@ -93,25 +94,21 @@ _lzma_static_x86_run:
 	push	esi
 	push	ebx
 	enter	0, 0
-	sub	esp, 20
+	sub	esp, 4
 	; 从紧凑的六参数接口派生输入/输出边界和 LZMA 属性。
 	mov	eax, [ebp+20]
 	add	eax, [ebp+24]
 	mov	SrcEnd, eax
+	mov	al, [ebp+36]
+	aam	9
+	mov	LzmaLc, al
+	xchg	al, ah
+	aam	5
+	mov	LzmaPb, ah
+	mov	LzmaLp, al
 	mov	eax, [ebp+28]
 	mov	DestStart, eax
 	add	[ebp+32], eax
-	mov	eax, [ebp+36]
-	xor	edx, edx
-	mov	ecx, 45
-	div	ecx
-	mov	LzmaPb, eax
-	mov	eax, edx
-	xor	edx, edx
-	mov	ecx, 9
-	div	ecx
-	mov	LzmaLp, eax
-	mov	LzmaLc, edx
 _start:
 	; 固定最大概率表有 2048+(768<<12) 个 uint16_t；用 REP STOSW 写入初值 1024。
 	mov	eax, 1024
@@ -121,13 +118,13 @@ _start:
 
 	; 将 C 传入的 output_size 转成目标末地址，并覆盖原参数槽，供解码循环比较。
 	; 位置状态掩码 pb_mask=(1<<pb)-1，后续每轮循环直接从局部变量读取。
-	mov	ecx, LzmaPb
+	mov	cl, LzmaPb
 	mov	eax, 1
 	shl	eax, cl
 	dec	eax
 	push	eax
 	; 字面量位置掩码 lp_mask=(1<<lp)-1，同样只计算一次。
-	mov	ecx, LzmaLp
+	mov	cl, LzmaLp
 	mov	eax, 1
 	shl	eax, cl
 	dec	eax
@@ -221,7 +218,7 @@ _loop:	mov	eax, Dest
 	jc	_case_rep
 	; 字面量路径。lc 决定字面量上下文中前一个字节的位移量；从 C 参数槽
 	; 读取 lc 放入 CL，执行变量移位。后续根据历史字节和已解出的高位选概率项。
-	mov	ecx, LzmaLc
+	mov	cl, LzmaLc
 	shl	ebx, cl
 	mov	bl, 0
 	lea	ecx, [ebx+ebx*2+2048]

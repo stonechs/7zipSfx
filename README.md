@@ -30,10 +30,10 @@ pwsh -NoProfile -File .\build\build-sfxsetup-paired.ps1
 
 | 构建 | 当前文件 | 大小 |
 |---|---|---:|
-| 极简版 | `dist/V1.2.1/SfxSetup-x86-micro-lzma-bcj-bcj2-gcc-oz-tinyimport-32m.exe` | **2,532 B** |
-| 全功能版 | `dist/V1.2.1/SfxSetup-x86-full-original-oz-crinkler-32m.exe` | 13,999 B |
+| 极简版 | `dist/V1.2.4/SfxSetup-x86-micro-lzma-bcj-bcj2-gcc-oz-tinyimport-32m.exe` | **2,106 B** |
+| 全功能版 | `dist/V1.2.4/SfxSetup-x86-full-original-oz-crinkler-32m.exe` | 13,999 B |
 
-极简版大小包含 stub 末尾用于 LZMA 解码的 16 字节填充，不包含追加的 7z 归档；最终安装包大小为 stub 与归档大小之和。极简构建使用 GCC `-Oz`、Crinkler 3.1 `TINYIMPORT`、32 MiB hash。`TINYIMPORT` 会以较小的导入表示换取兼容性限制。全功能版现支持已验证的 2-coder 与 4-coder BCJ2 拓扑；相较 V1.2.0 增加了 2-coder 路由。
+极简版大小包含 stub 末尾用于 LZMA 解码的 16 字节填充，不包含追加的 7z 归档；最终安装包大小为 stub 与归档大小之和。极简构建使用 GCC `-Oz`、Crinkler 3.1 `TINYIMPORT`、32 MiB hash。`TINYIMPORT` 会以较小的导入表示换取兼容性限制。V1.2.4 采用更紧凑的 x86 LZMA 属性拆分与对齐栈槽，极简版为 2,106 B；全功能版本次构建结果为 13,999 B。全功能版支持已验证的 2-coder 与 4-coder BCJ2 拓扑。
 
 ## 兼容性验证
 

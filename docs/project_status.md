@@ -287,3 +287,11 @@
 - 配对构建：`pwsh -NoProfile -File .\build\build-sfxsetup-paired.ps1 -Version V1.2.3`。精简版 2,108 B，比 V1.2.2 少 38 B；全功能版 13,999 B。
 - 独立验证：Release 正向 8/8、DebugChecks 正反向 15/15、全功能版正向 8/8 通过。结果 CSV 与校验和在 `dist/V1.2.3/`。
 - 本次仅完成本地版本目录和源码；未打版本标签、未推送远程。
+
+## 2026-12-07 V1.2.4 LZMA 属性拆分与栈槽收紧
+
+- 精简版 x86 解码器利用已验证的 `prop < 225` 输入范围，用 `AAM 9`/`AAM 5` 拆分 `lc/lp/pb`，属性计算机器码由 32 B 降至 18 B。
+- 将 `lc/lp/pb` 存为字节槽，复用已消费的 `packed_size` 与 `prop` 参数槽存输入末地址、输出起点；保留一个字节填充，让 Range/Code 和其余 dword 状态仍按 4 字节对齐。局部栈深从 56 B 降至 40 B。
+- GCC `-Oz` + Crinkler TinyImport/32 MiB 构建：精简版 **2,106 B**，比 V1.2.3 少 2 B；全功能版 **13,999 B**，大小不变。
+- 正向压力测试：精简版 8/8、全功能版 8/8；另用 16 MiB BCJ2+LZMA 数据做 5 组交错计时，每组 30 次完整解码，候选中位数约慢 0.9%。
+- 测试 CSV：`build/sfx-pressure-v124-micro/20261207-081404/results.csv`、`build/sfx-pressure-v124-full/20261207-081430/results.csv`。交付件和 SHA-256 清单位于 `dist/V1.2.4/`；本地提交后在此记录提交号，未推送远程。
