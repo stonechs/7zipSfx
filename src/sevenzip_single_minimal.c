@@ -133,6 +133,7 @@ static int bcj2_decode_streams(const uint8_t *data, const size_t *packed,
 }
 #endif
 
+#ifdef SFX_DEBUG
 int sevenzip_extract_exe(const uint8_t *archive, size_t total,
                          uint8_t **output, size_t *output_size,
                          const uint8_t **file_name, size_t *file_name_size)
@@ -377,3 +378,99 @@ int sevenzip_extract_exe(const uint8_t *archive, size_t total,
 #endif
     return result;
 }
+#else
+/* Release 专用的定布局解析：只面向单文件、LZMA/BCJ/BCJ2 默认 Header。 */
+int sevenzip_extract_exe(const uint8_t *archive, size_t total,
+                         uint8_t **output, size_t *output_size,
+                         const uint8_t **file_name, size_t *file_name_size)
+{
+    const uint8_t *p, *end, *packed_data, *name_data;
+    size_t next_offset, next_size, num_packed, packed[4];
+    size_t sizes[4], unpacked, count, name_bytes, i;
+    unsigned prop[3];
+    int ok, result = SZ_ERROR_DATA;
+    uint8_t *out;
+    void *prob;
+
+    *output = NULL;
+    *output_size = *file_name_size = 0;
+    *file_name = NULL;
+    SFX_CHECK(total >= 32 && archive[6] == 0, SZ_ERROR_DATA);
+    next_offset = le32(archive + 12);
+    next_size = le32(archive + 20);
+    p = archive + 32 + next_offset;
+    end = p + next_size;
+
+    /* 固定 Header: PackPos=0, PackInfo, PackSize 列表。 */
+    p += 3;
+    ++p;
+    num_packed = *p++;
+    ++p;
+    for (i = 0; i < num_packed; ++i)
+        packed[i] = VAR32(p);
+    if (*p == 0) ++p;
+    ++p;
+
+    /* UnpackInfo 的固定 coder 顺序：LZMA，可能接 BCJ 或 BCJ2。 */
+    p += 3;
+    count = *p++;
+    ok = lzma_props(&p, end, prop);
+    SFX_CHECK(ok, SZ_ERROR_UNSUPPORTED);
+#ifdef SFX_BCJ2
+    if (num_packed == 4) {
+        if (count == 4) {
+            prop[1] = p[5];
+            prop[2] = p[15];
+            p += 20;
+        }
+        p += count == 2 ? 13 : 17;
+    } else
+#endif
+    if (count == 2) {
+        p += 7;
+    }
+
+    /* 读取 coder 的输出长度，再跳过本布局的 StreamsInfo CRC 字段。 */
+    ++p;
+    sizes[0] = VAR32(p);
+#ifdef SFX_BCJ2
+    if (num_packed == 4 && count == 4) {
+        sizes[1] = VAR32(p);
+        sizes[2] = VAR32(p);
+    }
+#endif
+    unpacked = count > 1 ? VAR32(p) : sizes[0];
+    p += 12;
+    if (*p == 0x19) {
+        ++p;
+        name_bytes = VAR32(p);
+        p += name_bytes;
+    }
+    ++p;
+    name_bytes = VAR32(p);
+    name_data = p + 1;
+    *file_name = name_data;
+    *file_name_size = name_bytes / 2 - 1;
+
+    packed_data = archive + 32;
+    out = malloc(unpacked);
+    prob = malloc(6295552u);
+#ifdef SFX_BCJ2
+    if (num_packed == 4)
+        result = bcj2_decode_streams(packed_data, packed, sizes, prop,
+                                     (unsigned)count, out, unpacked, prob);
+    else
+#endif
+    {
+        ok = lzma_static_x86_run(packed_data, packed[0], out,
+                                 sizes[0], prop[0], prob);
+        SFX_CHECK(ok, SZ_ERROR_DATA);
+        if (count == 2)
+            x86_Decode(out, unpacked);
+        result = SZ_OK;
+    }
+    *output = out;
+    *output_size = unpacked;
+    return result;
+}
+#endif

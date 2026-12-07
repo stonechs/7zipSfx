@@ -3,7 +3,7 @@ param(
     [string]$Crinkler = 'D:\2026work\7zipSfx\tools\Crinkler.exe',
     [string]$Msvc = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\BuildTools\VC\Tools\MSVC\14.44.35207",
     [string]$SdkVersion = '10.0.26100.0',
-    [string]$Version = 'V1.2.1',
+    [string]$Version = 'V1.2.2',
     [switch]$DebugChecks
 )
 $ErrorActionPreference = 'Stop'
@@ -20,16 +20,9 @@ New-Item -ItemType Directory -Force $build, (Split-Path $output) | Out-Null
 $flags = @('-Oz', '-fno-stack-protector', '-ffunction-sections',
     '-fno-unwind-tables', '-fno-asynchronous-unwind-tables',
     '-fno-stack-clash-protection', '-mno-stack-arg-probe',
-    '-DSFX_NO_CRC', '-DSFX_BCJ2', "-I$root\src\Lzma922", '-c')
+    '-DSFX_NO_CRC', '-DSFX_BCJ2', '-DSFX_MICRO_FIXED',
+    "-I$root\src\Lzma922", '-c')
 if ($DebugChecks) { $flags += '-DSFX_DEBUG' }
-foreach ($unit in @(
-    @{ Name='SfxSetupMicro'; Path=(Join-Path $source 'SfxSetupMicro.c') },
-    @{ Name='sevenzip_single_minimal'; Path=(Join-Path $source 'sevenzip_single_minimal.c') }
-)) {
-    $object = Join-Path $build ($unit.Name + '.obj')
-    & $Gcc @flags $unit.Path '-o' $object
-    if ($LASTEXITCODE) { throw "GCC failed for $($unit.Name)" }
-}
 
 $bcj2Decoder = Join-Path $build 'Bcj2.obj'
 if ($DebugChecks) {
@@ -59,10 +52,37 @@ foreach ($object in $objects) {
     if (-not (Test-Path -LiteralPath $object)) { throw "Missing build input: $object" }
 }
 
-& $Crinkler "/OUT:$output" /SUBSYSTEM:WINDOWS /ENTRY:SfxEntry /HASHSIZE:32 /COMPMODE:SLOW /TINYIMPORT @objects `
-    (Join-Path $sdkLib 'kernel32.lib') (Join-Path $sdkLib 'user32.lib') (Join-Path $sdkLib 'shell32.lib')
-if ($LASTEXITCODE) { throw 'Crinkler failed' }
-$file = [IO.File]::Open($output, [IO.FileMode]::Append, [IO.FileAccess]::Write)
-try { $file.Write([byte[]]::new(16), 0, 16) }
-finally { $file.Dispose() }
+$linkOutput = Join-Path $build 'SfxSetup-fixed-overlay-link.exe'
+$overlayOffset = 0
+$fixed = $false
+for ($attempt = 0; $attempt -lt 5; ++$attempt) {
+    $flagsFixed = @($flags | Where-Object { $_ -notlike '-DSFX_FIXED_OVERLAY=*' })
+    $flagsFixed += "-DSFX_FIXED_OVERLAY=$overlayOffset"
+    foreach ($unit in @(
+        @{ Name='SfxSetupMicro'; Path=(Join-Path $source 'SfxSetupMicro.c') },
+        @{ Name='sevenzip_single_minimal'; Path=(Join-Path $source 'sevenzip_single_minimal.c') }
+    )) {
+        $object = Join-Path $build ($unit.Name + '.obj')
+        & $Gcc @flagsFixed $unit.Path '-o' $object
+        if ($LASTEXITCODE) { throw "GCC failed for $($unit.Name)" }
+    }
+    & $Crinkler "/OUT:$linkOutput" /SUBSYSTEM:WINDOWS /ENTRY:SfxEntry /HASHSIZE:32 /COMPMODE:SLOW /TINYIMPORT @objects `
+        (Join-Path $sdkLib 'kernel32.lib')
+    if ($LASTEXITCODE) { throw 'Crinkler failed' }
+    $linkSize = (Get-Item -LiteralPath $linkOutput).Length
+    if ($linkSize -le $overlayOffset) {
+        $fixed = $true
+        break
+    }
+    # 留一个字节的拼接边界，避免 PE 尾字节与归档首字节重叠。
+    $overlayOffset = $linkSize + 1
+}
+if (-not $fixed) { throw 'Could not stabilize the fixed overlay offset' }
+Copy-Item -LiteralPath $linkOutput -Destination $output -Force
+$outputSize = (Get-Item -LiteralPath $output).Length
+if ($outputSize -lt $overlayOffset) {
+    $file = [IO.File]::Open($output, [IO.FileMode]::Append, [IO.FileAccess]::Write)
+    try { $file.Write([byte[]]::new($overlayOffset - $outputSize), 0, $overlayOffset - $outputSize) }
+    finally { $file.Dispose() }
+}
 Get-Item -LiteralPath $output | Select-Object FullName, Length

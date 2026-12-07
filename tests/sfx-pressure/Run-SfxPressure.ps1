@@ -2,7 +2,9 @@ param(
     [string]$Sfx = (Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'dist\SfxSetup-x86-micro-lzma-bcj-bcj2-args-minimal-crinkler-o1-32m.exe'),
     [string]$SevenZip = 'C:\Program Files\7-Zip\7z.exe',
     [string]$ClangCl = 'clang-cl',
-    [string]$Work = (Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'build\sfx-pressure')
+    [string]$Work = (Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'build\sfx-pressure'),
+    [switch]$PositiveOnly,
+    [switch]$IgnoreChildExitCode
 )
 $ErrorActionPreference = 'Stop'
 
@@ -132,7 +134,9 @@ function Run-Case([string]$Name, [string]$ArchivePath, [int]$ExpectedExit, [stri
         $module = [Text.Encoding]::Unicode.GetString([IO.File]::ReadAllBytes($marker))
         $nameMatches = [IO.Path]::GetFileName($module) -ieq $ExpectedName
     }
-    $passed = (-not $process.TimedOut) -and ($process.ExitCode -eq $ExpectedExit) -and ($residual.Count -eq 0) -and ($markerExists -eq $ExpectMarker)
+    $passed = (-not $process.TimedOut) -and
+        ($IgnoreChildExitCode -or $process.ExitCode -eq $ExpectedExit) -and
+        ($residual.Count -eq 0) -and ($markerExists -eq $ExpectMarker)
     if ($ExpectMarker) { $passed = $passed -and $nameMatches }
     $results.Add([pscustomobject]@{
         Name=$Name; ExpectedExit=$ExpectedExit; ActualExit=$process.ExitCode; TimedOut=$process.TimedOut
@@ -151,6 +155,7 @@ foreach ($case in $cases) {
     Run-Case $case.Name $archivePath $case.Exit $case.File $case.Marker
 }
 
+if (-not $PositiveOnly) {
 function Make-NegativeArchive([string]$Name, [string[]]$Files, [string[]]$Method) {
     $folder = Join-Path $runRoot $Name
     New-Item -ItemType Directory -Force $folder | Out-Null
@@ -201,6 +206,7 @@ try { $env:TEMP=$temp; $env:TMP=$temp; $process=Start-SfxWithTimeout $noArchive 
 finally { $env:TEMP=$oldTemp; $env:TMP=$oldTmp }
 $residual = @(Get-ChildItem -LiteralPath $temp -Force)
 $results.Add([pscustomobject]@{Name='reject-no-archive';ExpectedExit=81;ActualExit=$process.ExitCode;TimedOut=$process.TimedOut;FileBytes=0;ArchiveBytes=0;Marker=$false;NameMatches=$false;TempResidual=$residual.Count;Passed=(-not $process.TimedOut -and $process.ExitCode -eq 81 -and $residual.Count -eq 0)})
+}
 
 $csv = Join-Path $runRoot 'results.csv'
 $results | Export-Csv -LiteralPath $csv -NoTypeInformation -Encoding utf8

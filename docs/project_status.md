@@ -271,3 +271,11 @@
 
 - 将 `main` 和 annotated tag `V1.2.1` 推送到 `origin`；GitHub Release：<https://github.com/stonechs/7zipSfx/releases/tag/V1.2.1>。
 - Release 附件包含精简版与全功能版 EXE、`SHA256SUMS.txt`。GitHub 返回的两个 EXE SHA-256 与本地清单一致；发布后本地 `main` 与 `origin/main` 同步。
+
+## 2026-12-07 V1.2.2 固定布局精简构建
+
+- 极简 Release 合入固定 overlay 偏移、面向单文件 LZMA/BCJ/BCJ2 默认布局的专用解析器、直接 `SfxEntry`/`CreateProcessW` 启动流程，并从 Release 解码路径移除 CRC/输入校验。未启用只减少 1 B 的编译/链接选项；Crinkler 仍为 32 MiB hash、默认 100 次 hash tries。
+- 修正 `GetTempFileNameW` 后缀长度假设，扫描实际终止符后追加解压文件名。此前在短十六进制后缀下，路径会被 NUL 截断，2 MiB 压力样例未能创建解压文件。
+- 构建命令：`pwsh -NoProfile -File .\build\build-sfxsetup-paired.ps1 -Version V1.2.2`。产物为 `dist/V1.2.2/` 下的极简版 2,146 B、全功能版 13,999 B；极简版比 V1.2.1 小 386 B。DebugChecks 版为 3,149 B。
+- 独立回归：极简 Release 正向 8/8、DebugChecks 正反向 15/15、全功能版正向 8/8（按其上游语义不检查子进程退出码）通过。结果 CSV 及交付校验和见 `dist/V1.2.2/RELEASE_NOTES.md` 与 `SHA256SUMS.txt`。
+- 当前仅创建本地 V1.2.2 交付目录；没有创建版本标签，也未推送远程。

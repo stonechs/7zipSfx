@@ -3,12 +3,14 @@
 
 int APIENTRY WinMain(HINSTANCE, HINSTANCE, LPSTR, int);
 
-/* Crinkler 直接转入此入口；这里替代 CRT 调用 WinMain 并结束进程。 */
+#ifndef SFX_MICRO_FIXED
+/* 全功能版的入口 shim：Crinkler 转入此处，再调用原始 WinMain。 */
 __declspec(noreturn) void __cdecl SfxEntry(void)
 {
   int result = WinMain(GetModuleHandleW(NULL), NULL, NULL, SW_SHOWDEFAULT);
   ExitProcess((UINT)result);
 }
+#endif
 
 #ifndef SFX_ENTRY_ONLY
 #include "7z.h"
@@ -55,10 +57,20 @@ static Bool SeekArchive(HANDLE file, Int64 *archiveOffset)
   return False;
 }
 #else
-/* 极简构建省掉 CRC：在 stub 后的 overlay 中寻找 7z 签名。 */
+/* 极简构建可以固定附加数据偏移，省掉签名扫描。 */
 static SRes ExtractOverlay(const Byte *view, size_t size, Byte **out, size_t *outSize,
     const uint8_t **fileName, size_t *fileNameSize)
 {
+#ifdef SFX_FIXED_OVERLAY
+#ifdef SFX_DEBUG
+  if (size <= SFX_FIXED_OVERLAY)
+    return SZ_ERROR_NO_ARCHIVE;
+#else
+  (void)size;
+#endif
+  return sevenzip_extract_exe(view + SFX_FIXED_OVERLAY,
+      size - SFX_FIXED_OVERLAY, out, outSize, fileName, fileNameSize);
+#else
   size_t i, limit;
   SRes result = SZ_ERROR_NO_ARCHIVE;
   if (size < k7zStartHeaderSize)
@@ -81,9 +93,11 @@ static SRes ExtractOverlay(const Byte *view, size_t size, Byte **out, size_t *ou
     }
   }
   return result;
+#endif
 }
 #endif
 
+#ifndef SFX_MICRO_FIXED
 static Bool CreateTempDir(WCHAR *path)
 {
   WCHAR temp[MAX_PATH];
@@ -130,7 +144,9 @@ static int RunExe(WCHAR *path)
   }
   return (int)code;
 }
+#endif
 
+#ifndef SFX_MICRO_FIXED
 int APIENTRY WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR command, int show)
 {
   WCHAR path[MAX_PATH];
@@ -220,4 +236,97 @@ cleanup:
   CloseHandle(file);
   return code;
 }
+#else
+/* 极简 Release 路径：专用单文件容器、固定 overlay、CreateProcess 启动。 */
+__declspec(noreturn) void __cdecl SfxEntry(void)
+{
+  WCHAR path[MAX_PATH];
+  const uint8_t *exe_name = NULL;
+  HANDLE file, mapping, output;
+  const Byte *view;
+  DWORD fileSize, dirLen, written = 0, childCode = 0;
+  Byte *buffer = NULL;
+  size_t size = 0, exe_name_size = 0;
+  SRes result;
+
+#ifdef SFX_DEBUG
+  if (!GetModuleFileNameW(NULL, path, MAX_PATH))
+    ExitProcess(1);
+#else
+  GetModuleFileNameW(NULL, path, MAX_PATH);
+#endif
+  file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL,
+      OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+#ifdef SFX_DEBUG
+  if (file == INVALID_HANDLE_VALUE)
+    ExitProcess(1);
+#endif
+  fileSize = GetFileSize(file, NULL);
+  mapping = CreateFileMappingW(file, NULL, PAGE_READONLY, 0, 0, NULL);
+#ifdef SFX_DEBUG
+  if (!mapping)
+    ExitProcess(1);
+#endif
+  view = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0);
+#ifdef SFX_DEBUG
+  if (!view)
+    ExitProcess(1);
+#endif
+  result = ExtractOverlay(view, fileSize, &buffer, &size,
+      &exe_name, &exe_name_size);
+#ifdef SFX_DEBUG
+  if (result != SZ_OK)
+    ExitProcess((UINT)(64 + result));
+  if (!buffer || !exe_name)
+    ExitProcess(64 + SZ_ERROR_MEM);
+#endif
+
+  dirLen = GetTempPathW(MAX_PATH, path);
+#ifdef SFX_DEBUG
+  if (!dirLen || dirLen >= MAX_PATH ||
+      !GetTempFileNameW(path, L"7z", 0, path) || !DeleteFileW(path) ||
+      !CreateDirectoryW(path, NULL))
+    ExitProcess(1);
+#else
+  GetTempFileNameW(path, L"7z", 0, path);
+  DeleteFileW(path);
+  CreateDirectoryW(path, NULL);
+#endif
+  while (path[dirLen]) ++dirLen; /* 文件名的十六进制部分长度不固定。 */
+  path[dirLen] = L'\\';
+  {
+    WCHAR *dst = path + dirLen + 1;
+    const WCHAR *src = (const WCHAR *)exe_name;
+    do { *dst++ = *src; } while (*src++);
+  }
+  output = CreateFileW(path, GENERIC_WRITE, 0, NULL,
+      CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+#ifdef SFX_DEBUG
+  if (output == INVALID_HANDLE_VALUE)
+    ExitProcess(100 + GetLastError());
+#endif
+  WriteFile(output, buffer, (DWORD)size, &written, NULL);
+  CloseHandle(output);
+
+  {
+    STARTUPINFOW si = {0};
+    PROCESS_INFORMATION pi;
+    si.cb = sizeof(si);
+#ifdef SFX_DEBUG
+    if (!CreateProcessW(path, NULL, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
+      ExitProcess(1);
+#else
+    CreateProcessW(path, NULL, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi);
+#endif
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    GetExitCodeProcess(pi.hProcess, &childCode);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+  }
+  DeleteFileW(path);
+  path[dirLen] = 0;
+  RemoveDirectoryW(path);
+  ExitProcess(childCode);
+}
+#endif
 #endif
