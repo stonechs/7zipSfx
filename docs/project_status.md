@@ -1,5 +1,13 @@
 # 7-Zip SfxSetup 构建状态
 
+## 2026-12-06 `tools/run.bat` 启动方式
+
+- 修正批处理为从自身所在目录调用 `strip-pe-reloc-debug.ps1`，并将拖入或传入的 EXE 路径作为带引号的 `-InputPath` 参数，支持路径含空格及从其他工作目录启动。
+- 未提供输入时显示用法；处理完成后暂停显示结果，并返回 PowerShell 的退出码。
+- 为 `strip-pe-reloc-debug.ps1` 增加 UTF-8 BOM，避免 Windows PowerShell 5.1 按系统 ANSI 编码误读中文字符串并产生解析错误。Windows PowerShell 实际处理 `notepad.exe` 成功：重定位目录被清零，输入/输出均为 201,216 B。
+- 脚本会生成同目录的 `*-stripped.exe`，既有输出不会自动覆盖。清零相关目录后，如果 `.reloc` 或 `.debug*` 节恰好位于文件末尾，则会移除节表项、更新节数与 `SizeOfImage`，并截短文件；其他位置的数据仍清零保留，避免移动剩余节和覆盖 overlay。
+- Windows PowerShell 处理 `notepad.exe` 的验证通过：节数从 7 降到 6，Base Relocation / Debug 目录均为 0，`SizeOfImage` 为 225,280，文件由 201,216 B 缩短到 200,192 B（减少 1,024 B）。项目内 Crinkler 压缩 EXE 的节数为 0，脚本会拒绝此类输入。
+
 ## Crinkler 版本标记核实（2026-12-04）
 
 - 官方仓库手册当前标记为 Crinkler 3.0b（2026-07-30）。本机 `lower-workspace-128m` 实验工作树基于官方提交 `f74d964b`，其未提交修改将命令行版本字符串和输出格式标记改为 3.1，以区分 1 GiB 工作区格式；这只是本地实验构建，不代表官方发布了 Crinkler 3.1。

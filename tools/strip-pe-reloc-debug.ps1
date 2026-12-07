@@ -1,11 +1,12 @@
-<#
+﻿<#
 .SYNOPSIS
-清零 PE 文件中的基址重定位与调试数据，同时保持文件长度和节布局不变。
+清除 PE 文件中的基址重定位与调试数据，并在安全时移除尾部节以缩短文件。
 
 .DESCRIPTION
 清空 Base Relocation 数据目录与 .reloc 节原始内容，并设置 RELOCS_STRIPPED。
 清空 Debug 数据目录、调试记录、记录所指向的调试负载和 .debug 节内容。
-不移除节表项、不改变任何节偏移或文件长度。默认写入输入文件旁的
+可物理移除紧邻文件末尾的 .reloc/.debug* 节并更新节表、节数和 SizeOfImage；
+其他位置的相关数据会清零，保留剩余节的偏移不变。默认写入输入文件旁的
 <文件名>-stripped<扩展名>；原文件不会被原地修改。
 
 .PARAMETER InputPath
@@ -49,6 +50,18 @@ function Read-U32([byte[]]$Buffer, [long]$Offset) {
 function Write-U16([byte[]]$Buffer, [long]$Offset, [uint16]$Value) {
     if ($Offset -lt 0 -or $Offset + 2 -gt $Buffer.LongLength) { throw 'PE 头字段越界。' }
     [Array]::Copy([BitConverter]::GetBytes($Value), 0, $Buffer, [int]$Offset, 2)
+}
+
+function Write-U32([byte[]]$Buffer, [long]$Offset, [uint32]$Value) {
+    if ($Offset -lt 0 -or $Offset + 4 -gt $Buffer.LongLength) { throw 'PE 头字段越界。' }
+    [Array]::Copy([BitConverter]::GetBytes($Value), 0, $Buffer, [int]$Offset, 4)
+}
+
+function Align-Up([uint64]$Value, [uint32]$Alignment) {
+    if ($Alignment -eq 0) { throw 'PE SectionAlignment 为 0。' }
+    $remainder = $Value % [uint64]$Alignment
+    if ($remainder -eq 0) { return $Value }
+    return $Value + ([uint64]$Alignment - $remainder)
 }
 
 function Clear-U32Pair([byte[]]$Buffer, [long]$Offset) {
@@ -128,6 +141,7 @@ if ((Test-Path -LiteralPath $resolvedOutput) -and -not $Force) {
 
 [byte[]]$bytes = [IO.File]::ReadAllBytes($resolvedInput)
 if ($bytes.Length -lt 0x100) { throw '文件太小，不是有效的 PE 文件。' }
+$inputFileLength = [long]$bytes.LongLength
 
 $peOffset = [long](Read-U32 $bytes 0x3C)
 if ($peOffset + 24 -gt $bytes.LongLength -or
@@ -165,6 +179,7 @@ for ($i = 0; $i -lt $sectionCount; $i++) {
     $nameBytes = $bytes[$offset..($offset + 7)]
     $name = [Text.Encoding]::ASCII.GetString($nameBytes).TrimEnd([char]0)
     $sections.Add([pscustomobject]@{
+        HeaderOffset = $offset
         Name = $name
         VirtualSize = Read-U32 $bytes ($offset + 8)
         VirtualAddress = Read-U32 $bytes ($offset + 12)
@@ -266,7 +281,25 @@ foreach ($debugRange in $debugPayloadRanges) {
     }
 }
 
-# Merge intersecting ranges so each file byte is cleared once and the report is exact.
+# Remove target sections only when their raw bytes form the exact end of the file.
+# This preserves overlays and avoids shifting any remaining section or file pointer.
+$removedSections = [System.Collections.Generic.List[object]]::new()
+$newFileLength = [long]$bytes.LongLength
+$remainingSections = @($sections.ToArray())
+while ($true) {
+    $tailSection = @($remainingSections | Where-Object {
+        $_.SizeOfRawData -gt 0 -and ([long]$_.PointerToRawData + [long]$_.SizeOfRawData) -eq $newFileLength
+    } | Select-Object -First 1)
+    if ($tailSection.Count -eq 0) { break }
+    $candidate = $tailSection[0]
+    if ($candidate.Name -ne '.reloc' -and -not $candidate.Name.StartsWith('.debug', [StringComparison]::OrdinalIgnoreCase)) { break }
+    $removedSections.Add($candidate)
+    $newFileLength = [long]$candidate.PointerToRawData
+    $remainingSections = @($remainingSections | Where-Object { $_.HeaderOffset -ne $candidate.HeaderOffset })
+}
+
+# Merge intersecting clear ranges so each byte is cleared once; ranges in removed tail sections
+# are omitted because those bytes will not be written to the output.
 $sortedRanges = @($clearRanges | Sort-Object Start, End)
 $mergedRanges = [System.Collections.Generic.List[object]]::new()
 foreach ($range in $sortedRanges) {
@@ -280,7 +313,9 @@ foreach ($range in $sortedRanges) {
 
 $bytesCleared = [long]0
 foreach ($range in $mergedRanges) {
-    $length = [int]($range.End - $range.Start)
+    if ($range.Start -ge $newFileLength) { continue }
+    $rangeEnd = [Math]::Min($range.End, $newFileLength)
+    $length = [int]($rangeEnd - $range.Start)
     [Array]::Clear($bytes, [int]$range.Start, $length)
     $bytesCleared += $length
 }
@@ -290,11 +325,37 @@ if ($numberOfDirectories -gt 6) { Clear-U32Pair $bytes ($directoryOffset + 6 * 8
 $characteristics = Read-U16 $bytes $characteristicsOffset
 Write-U16 $bytes $characteristicsOffset ([uint16]($characteristics -bor 0x0001)) # IMAGE_FILE_RELOCS_STRIPPED
 
+if ($removedSections.Count -gt 0) {
+    $retainedHeaders = @($remainingSections | Sort-Object HeaderOffset)
+    for ($i = 0; $i -lt $retainedHeaders.Count; $i++) {
+        $destination = $sectionTable + ($i * 40)
+        [Array]::Copy($bytes, [int]$retainedHeaders[$i].HeaderOffset, $bytes, [int]$destination, 40)
+    }
+    $newSectionCount = [uint16]$retainedHeaders.Count
+    Write-U16 $bytes ($coffOffset + 2) $newSectionCount
+    for ($i = $retainedHeaders.Count; $i -lt $sectionCount; $i++) {
+        [Array]::Clear($bytes, [int]($sectionTable + ($i * 40)), 40)
+    }
+
+    $sectionAlignment = Read-U32 $bytes ($optionalOffset + 32)
+    $imageEnd = [uint64]$sizeOfHeaders
+    foreach ($section in $retainedHeaders) {
+        $virtualSize = [uint64]$section.VirtualSize
+        if ($virtualSize -eq 0) { $virtualSize = [uint64]$section.SizeOfRawData }
+        $sectionEnd = [uint64]$section.VirtualAddress + $virtualSize
+        if ($sectionEnd -gt $imageEnd) { $imageEnd = $sectionEnd }
+    }
+    $newSizeOfImage = Align-Up $imageEnd $sectionAlignment
+    if ($newSizeOfImage -gt [uint32]::MaxValue) { throw '更新后的 SizeOfImage 超出 PE 可表示范围。' }
+    Write-U32 $bytes ($optionalOffset + 56) ([uint32]$newSizeOfImage)
+    [Array]::Resize([ref]$bytes, [int]$newFileLength)
+}
+
 $tempPath = Join-Path $outputDirectory ('.' + $outputName + '.' + [Guid]::NewGuid().ToString('N') + '.tmp')
 try {
     [IO.File]::WriteAllBytes($tempPath, $bytes)
-    if ((Get-Item -LiteralPath $tempPath).Length -ne (Get-Item -LiteralPath $resolvedInput).Length) {
-        throw '内部校验失败：输出文件长度发生变化。'
+    if ((Get-Item -LiteralPath $tempPath).Length -ne $newFileLength) {
+        throw '内部校验失败：输出文件长度与计算结果不符。'
     }
     if ($Force -and (Test-Path -LiteralPath $resolvedOutput)) {
         Move-Item -LiteralPath $tempPath -Destination $resolvedOutput -Force
@@ -314,5 +375,7 @@ try {
     DebugDirectoryCleared = ($numberOfDirectories -gt 6)
     RelocSectionCount = @($sections | Where-Object Name -eq '.reloc').Count
     DebugSectionCount = @($sections | Where-Object { $_.Name.StartsWith('.debug', [StringComparison]::OrdinalIgnoreCase) }).Count
-    LayoutPreserved = $true
+    SectionsRemoved = $removedSections.Count
+    BytesRemoved = ($inputFileLength - $newFileLength)
+    LayoutPreserved = ($removedSections.Count -eq 0)
 }
