@@ -241,12 +241,13 @@ cleanup:
 __declspec(noreturn) void __cdecl SfxEntry(void)
 {
   WCHAR path[MAX_PATH];
-  const uint8_t *exe_name = NULL;
+  const uint8_t *exe_name;
   HANDLE file, mapping, output;
   const Byte *view;
-  DWORD fileSize, dirLen, written = 0, childCode = 0;
-  Byte *buffer = NULL;
-  size_t size = 0, exe_name_size = 0;
+  DWORD fileSize, dirLen, childCode = 0;
+  DWORD written;
+  Byte *buffer;
+  size_t size, exe_name_size;
   SRes result;
 
 #ifdef SFX_DEBUG
@@ -319,14 +320,20 @@ __declspec(noreturn) void __cdecl SfxEntry(void)
     CreateProcessW(path, NULL, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi);
 #endif
     WaitForSingleObject(pi.hProcess, INFINITE);
+#ifndef SFX_NO_CHILD_EXIT_CODE
     GetExitCodeProcess(pi.hProcess, &childCode);
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
+#endif
   }
   DeleteFileW(path);
   path[dirLen] = 0;
   RemoveDirectoryW(path);
+#ifdef SFX_NO_CHILD_EXIT_CODE
+  ExitProcess(0);
+#else
   ExitProcess(childCode);
+#endif
 }
 #endif
 #endif

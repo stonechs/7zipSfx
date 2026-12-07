@@ -279,3 +279,11 @@
 - 构建命令：`pwsh -NoProfile -File .\build\build-sfxsetup-paired.ps1 -Version V1.2.2`。产物为 `dist/V1.2.2/` 下的极简版 2,146 B、全功能版 13,999 B；极简版比 V1.2.1 小 386 B。DebugChecks 版为 3,149 B。
 - 独立回归：极简 Release 正向 8/8、DebugChecks 正反向 15/15、全功能版正向 8/8（按其上游语义不检查子进程退出码）通过。结果 CSV 及交付校验和见 `dist/V1.2.2/RELEASE_NOTES.md` 与 `SHA256SUMS.txt`。
 - 当前仅创建本地 V1.2.2 交付目录；没有创建版本标签，也未推送远程。
+
+## 2026-12-07 V1.2.3 入口收尾与冗余初始化裁剪
+
+- 精简 Release 直接删除 `exe_name`、`buffer`、`size`、`exe_name_size`、`written` 的冗余初始化，不使用单独的初始化宏。DebugChecks 也使用此源码；压力测试确认解析器/API 会写入这些输出值。
+- 精简 Release 定义 `SFX_NO_CHILD_EXIT_CODE`，不获取子进程退出码或显式关闭其线程/进程句柄；仍等待子进程结束并清理临时文件和目录。SFX 返回 0。DebugChecks 保留完整退出码与句柄关闭行为。
+- 配对构建：`pwsh -NoProfile -File .\build\build-sfxsetup-paired.ps1 -Version V1.2.3`。精简版 2,108 B，比 V1.2.2 少 38 B；全功能版 13,999 B。
+- 独立验证：Release 正向 8/8、DebugChecks 正反向 15/15、全功能版正向 8/8 通过。结果 CSV 与校验和在 `dist/V1.2.3/`。
+- 本次仅完成本地版本目录和源码；未打版本标签、未推送远程。

@@ -3,7 +3,7 @@ param(
     [string]$Crinkler = 'D:\2026work\7zipSfx\tools\Crinkler.exe',
     [string]$Msvc = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\BuildTools\VC\Tools\MSVC\14.44.35207",
     [string]$SdkVersion = '10.0.26100.0',
-    [string]$Version = 'V1.2.2',
+    [string]$Version = 'V1.2.3',
     [switch]$DebugChecks
 )
 $ErrorActionPreference = 'Stop'
@@ -23,6 +23,7 @@ $flags = @('-Oz', '-fno-stack-protector', '-ffunction-sections',
     '-DSFX_NO_CRC', '-DSFX_BCJ2', '-DSFX_MICRO_FIXED',
     "-I$root\src\Lzma922", '-c')
 if ($DebugChecks) { $flags += '-DSFX_DEBUG' }
+else { $flags += '-DSFX_NO_CHILD_EXIT_CODE' }
 
 $bcj2Decoder = Join-Path $build 'Bcj2.obj'
 if ($DebugChecks) {
@@ -48,7 +49,8 @@ $objects = @(
     $bcjDecoder
     (Join-Path $Msvc 'lib\x86\chkstk.obj')
 )
-foreach ($object in $objects) {
+foreach ($object in @($decoder, $bcj2Decoder, $bcjDecoder,
+    (Join-Path $Msvc 'lib\x86\chkstk.obj'))) {
     if (-not (Test-Path -LiteralPath $object)) { throw "Missing build input: $object" }
 }
 
