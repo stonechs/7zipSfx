@@ -21,7 +21,7 @@ pwsh -NoProfile -File .\build\build-sfxsetup-paired.ps1
 
   ```text
   7z a -t7z -mx=9 -m0=LZMA package.7z app.exe
-  copy /b .\dist\V1.2.0\SfxSetup-x86-micro-lzma-bcj-bcj2-gcc-oz-tinyimport-32m.exe+package.7z Setup.exe
+  copy /b .\dist\V1.2.1\SfxSetup-x86-micro-lzma-bcj-bcj2-gcc-oz-tinyimport-32m.exe+package.7z Setup.exe
   ```
 
   已测样例中，7-Zip 的 `-mx=5` 自动生成 BCJ + LZMA，`-mx=9` 自动生成 BCJ2 + 3×LZMA。
@@ -30,10 +30,10 @@ pwsh -NoProfile -File .\build\build-sfxsetup-paired.ps1
 
 | 构建 | 当前文件 | 大小 |
 |---|---|---:|
-| 极简版 | `dist/V1.2.0/SfxSetup-x86-micro-lzma-bcj-bcj2-gcc-oz-tinyimport-32m.exe` | **2,604 B** |
-| 全功能版 | `dist/V1.2.0/SfxSetup-x86-full-original-oz-crinkler-32m.exe` | 13,817 B |
+| 极简版 | `dist/V1.2.1/SfxSetup-x86-micro-lzma-bcj-bcj2-gcc-oz-tinyimport-32m.exe` | **2,532 B** |
+| 全功能版 | `dist/V1.2.1/SfxSetup-x86-full-original-oz-crinkler-32m.exe` | 13,999 B |
 
-极简版大小包含 stub 末尾用于 LZMA 解码的 16 字节填充，不包含追加的 7z 归档；最终安装包大小为 stub 与归档大小之和。极简构建使用 GCC `-Oz`、Crinkler 3.1 `TINYIMPORT`、32 MiB hash。`TINYIMPORT` 会以较小的导入表示换取兼容性限制。
+极简版大小包含 stub 末尾用于 LZMA 解码的 16 字节填充，不包含追加的 7z 归档；最终安装包大小为 stub 与归档大小之和。极简构建使用 GCC `-Oz`、Crinkler 3.1 `TINYIMPORT`、32 MiB hash。`TINYIMPORT` 会以较小的导入表示换取兼容性限制。全功能版现支持已验证的 2-coder 与 4-coder BCJ2 拓扑；相较 V1.2.0 增加了 2-coder 路由。
 
 ## 兼容性验证
 
@@ -45,6 +45,7 @@ pwsh -NoProfile -File .\build\build-sfxsetup-paired.ps1
 - `src/SfxSetupMicro.c`：基于 7-Zip `SfxSetup.c` 的专用启动 stub，并包含 Crinkler 入口包装器。
 - `src/sevenzip_single_minimal.c`：从 smolnes 的 `src/lzmacapi` 解码器实现改造而来，针对本项目的单文件 7z 布局做精简解析。
 - `src/bcj86_decode.asm`：极简版专用 x86 BCJ 解码器，针对完整输出块、`ip=0` 和初始状态为 0 的调用方式优化；不替代 SDK 通用 `x86_Convert`。
+- `src/Lzma922/Bcj2Decode.asm`：BCJ2 x86 汇编解码器，Release 由精简版与全功能版共用；DebugChecks 构建保留 SDK C 解码器以执行边界检查。
 - `src/lzma_static_x86.asm`：源自 Ilya Kurdyukov 的 `micro-lzmadec` x86 静态解码器，按本项目接口修改；适用的 CC BY 3.0 声明见 [`src/NOTICE.md`](src/NOTICE.md)。
 
 极简版的解析器按固定归档布局工作，只保证上述支持范围。要创建通用 7z 自解压安装包，请使用全功能版并按具体压缩方法验证。

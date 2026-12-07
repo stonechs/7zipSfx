@@ -2,7 +2,7 @@ param(
     [string]$Crinkler = 'D:\2026work\7zipSfx\tools\Crinkler.exe',
     [string]$Msvc = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\BuildTools\VC\Tools\MSVC\14.44.35207",
     [string]$SdkVersion = '10.0.26100.0',
-    [string]$Version = 'V1.2.0'
+    [string]$Version = 'V1.2.1'
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
@@ -19,7 +19,7 @@ $flags = @('--target=i686-pc-windows-msvc', '/nologo', '/c', '/O1', '/clang:-Oz'
     "/imsvc$sdkInclude\shared", "/imsvc$sdkInclude\um")
 $units = @(
     'SfxSetup', '7zAlloc', '7zBuf', '7zBuf2', '7zCrc', '7zCrcOpt',
-    '7zFile', '7zDec', '7zIn', '7zStream', 'Bcj2', 'Bra', 'Bra86',
+    '7zFile', '7zDec', '7zIn', '7zStream', 'Bra', 'Bra86',
     'CpuArch', 'Lzma2Dec', 'LzmaDec'
 )
 foreach ($unit in $units) {
@@ -32,10 +32,14 @@ foreach ($unit in $units) {
     & clang-cl @flags "/Fo$object" $source | Out-Host
     if ($LASTEXITCODE) { throw "clang-cl failed for $unit" }
 }
+$bcj2Object = Join-Path $build 'Bcj2.obj'
+& nasm -f win32 -O9 (Join-Path $root 'src\Lzma922\Bcj2Decode.asm') -o $bcj2Object
+if ($LASTEXITCODE) { throw 'NASM failed for BCJ2 decoder' }
 $entryObject = Join-Path $build 'SfxEntry.obj'
 & clang-cl @flags '/DSFX_ENTRY_ONLY' "/Fo$entryObject" (Join-Path $root 'src\SfxSetupMicro.c') | Out-Host
 if ($LASTEXITCODE) { throw 'clang-cl failed for SfxEntry' }
 $objects = @($units | ForEach-Object { Join-Path $build "$_.obj" }) + @(
+    $bcj2Object,
     $entryObject,
     (Join-Path $Msvc 'lib\x86\chkstk.obj')
 )

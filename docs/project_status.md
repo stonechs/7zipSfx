@@ -249,3 +249,12 @@
 - GCC `-Oz` + Crinkler 3.1 TinyImport/32 MiB 配置下，极简版为 2,604 B，较 V1.1.0 减少 137 B。全功能版为 13,817 B；其减少 126 B 来自将 BCJ2 边界检查限定为 DebugChecks，而不是 BCJ 汇编变更。
 - 配对构建成功；DebugChecks、Clang/Crinkler 和 Clang/LLD 极简构建均成功。正式极简版 8 个正向压力样例 8/8 通过，覆盖 BCJ、BCJ2、不同大小 EXE 和 x64 子程序；未运行负向样例。SHA-256 清单验证通过。
 - 交付件、发布说明与校验和保存在 `dist/V1.2.0/`；本地 Git 版本标签为 `V1.2.0`。
+
+## 2026-12-06 V1.2.1 BCJ2 汇编正式合入
+
+- Release 精简版和全功能版共用 `src/Lzma922/Bcj2Decode.asm`；DebugChecks 构建仍使用 SDK C 解码器以保留边界检查。
+- 全功能版增加 2-coder BCJ2 的流布局识别和解码路由，同时保留 4-coder BCJ2 路由。正式配对构建命令：`pwsh -NoProfile -File .\build\build-sfxsetup-paired.ps1 -Version V1.2.1`。
+- 配对产物：`dist/V1.2.1/SfxSetup-x86-micro-lzma-bcj-bcj2-gcc-oz-tinyimport-32m.exe`（2,532 B）和 `dist/V1.2.1/SfxSetup-x86-full-original-oz-crinkler-32m.exe`（13,999 B）。同等 2-coder 路由的 C 全功能版为 14,025 B，汇编版少 26 B。精简版相对 V1.2.0 少 72 B；全功能版比 V1.2.0 大 182 B，其中包含新增路由。
+- 精简版正向压力样例 8/8 通过。全功能版专项矩阵 5/5 通过，覆盖 2-coder BCJ2 和 7-Zip 3.12、9.22、15.14、26.04 默认最高压缩档产生的 4-coder BCJ2 归档。DebugChecks 构建成功；未运行负向归档。
+- 结果 CSV：`build/formal-bcj2-asm-tests/final-pressure/micro/20261206-192837/results.csv`、`build/formal-bcj2-asm-tests/final-full-matrix-absolute/results.csv`。V1.2.1 发布说明与 SHA-256 清单在 `dist/V1.2.1/`。
+- 本地正式版本归档；未创建标签或推送远程。

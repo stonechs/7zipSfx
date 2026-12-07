@@ -281,6 +281,19 @@ static SRes CheckSupportedFolder(const CSzFolder *f)
   if (f->NumCoders == 2)
   {
     CSzCoderInfo *c = &f->Coders[1];
+    if (IS_BCJ2(c))
+    {
+      if (f->NumPackStreams != 4 ||
+          f->PackStreams[0] != 0 ||
+          f->PackStreams[1] != 2 ||
+          f->PackStreams[2] != 3 ||
+          f->PackStreams[3] != 4 ||
+          f->NumBindPairs != 1 ||
+          f->BindPairs[0].InIndex != 1 ||
+          f->BindPairs[0].OutIndex != 0)
+        return SZ_ERROR_UNSUPPORTED;
+      return SZ_OK;
+    }
     if (c->MethodID > (UInt32)0xFFFFFFFF ||
         c->NumInStreams != 1 ||
         c->NumOutStreams != 1 ||
@@ -382,6 +395,17 @@ static SRes SzFolder_Decode2(const CSzFolder *folder, const UInt64 *packSizes,
         else
           return SZ_ERROR_UNSUPPORTED;
       }
+      else if (folder->NumCoders == 2 && IS_BCJ2(&folder->Coders[1]))
+      {
+        UInt64 unpackSize = folder->UnpackSizes[ci];
+        if (ci != 0 || unpackSize > outSize)
+          return SZ_ERROR_PARAM;
+        outSizeCur = (SizeT)unpackSize;
+        if (outSizeCur != unpackSize)
+          return SZ_ERROR_MEM;
+        tempBuf3 = outBufCur = outBuffer + (outSize - (size_t)unpackSize);
+        tempSize3 = outSizeCur;
+      }
       offset = GetSum(packSizes, si);
       inSize = packSizes[si];
       RINOK(LookInStream_SeekTo(inStream, startPos + offset));
@@ -411,20 +435,44 @@ static SRes SzFolder_Decode2(const CSzFolder *folder, const UInt64 *packSizes,
     }
     else if (coder->MethodID == k_BCJ2)
     {
-      UInt64 offset = GetSum(packSizes, 1);
-      UInt64 s3Size = packSizes[1];
       SRes res;
-      if (ci != 3)
-        return SZ_ERROR_UNSUPPORTED;
-      RINOK(LookInStream_SeekTo(inStream, startPos + offset));
-      tempSizes[2] = (SizeT)s3Size;
-      if (tempSizes[2] != s3Size)
-        return SZ_ERROR_MEM;
-      tempBuf[2] = (Byte *)IAlloc_Alloc(allocMain, tempSizes[2]);
-      if (tempBuf[2] == 0 && tempSizes[2] != 0)
-        return SZ_ERROR_MEM;
-      res = SzDecodeCopy(s3Size, inStream, tempBuf[2]);
-      RINOK(res)
+      if (folder->NumCoders == 2)
+      {
+        UInt32 stream;
+        if (ci != 1)
+          return SZ_ERROR_UNSUPPORTED;
+        for (stream = 0; stream < 3; stream++)
+        {
+          UInt32 si = stream + 1;
+          UInt64 streamSize = packSizes[si];
+          UInt64 offset = GetSum(packSizes, si);
+          tempSizes[stream] = (SizeT)streamSize;
+          if (tempSizes[stream] != streamSize)
+            return SZ_ERROR_MEM;
+          tempBuf[stream] = (Byte *)IAlloc_Alloc(allocMain, tempSizes[stream]);
+          if (tempBuf[stream] == 0 && tempSizes[stream] != 0)
+            return SZ_ERROR_MEM;
+          RINOK(LookInStream_SeekTo(inStream, startPos + offset));
+          res = SzDecodeCopy(streamSize, inStream, tempBuf[stream]);
+          RINOK(res)
+        }
+      }
+      else
+      {
+        UInt64 offset = GetSum(packSizes, 1);
+        UInt64 s3Size = packSizes[1];
+        if (ci != 3)
+          return SZ_ERROR_UNSUPPORTED;
+        RINOK(LookInStream_SeekTo(inStream, startPos + offset));
+        tempSizes[2] = (SizeT)s3Size;
+        if (tempSizes[2] != s3Size)
+          return SZ_ERROR_MEM;
+        tempBuf[2] = (Byte *)IAlloc_Alloc(allocMain, tempSizes[2]);
+        if (tempBuf[2] == 0 && tempSizes[2] != 0)
+          return SZ_ERROR_MEM;
+        res = SzDecodeCopy(s3Size, inStream, tempBuf[2]);
+        RINOK(res)
+      }
 
       res = Bcj2_Decode(
           tempBuf3, tempSize3,

@@ -36,14 +36,20 @@ if ($LASTEXITCODE) { throw 'NASM failed' }
 $bcjDecoder = Join-Path $build 'bcj86_decode.obj'
 & nasm -f win32 -O9 (Join-Path $source 'bcj86_decode.asm') -o $bcjDecoder
 if ($LASTEXITCODE) { throw 'NASM failed for BCJ decoder' }
-& clang-cl @flags "/Fo$(Join-Path $build 'Bcj2.obj')" (Join-Path $root 'src\Lzma922\Bcj2.c') | Out-Host
-if ($LASTEXITCODE) { throw 'clang-cl failed for Bcj2' }
+$bcj2Decoder = Join-Path $build 'Bcj2.obj'
+if ($DebugChecks) {
+    & clang-cl @flags "/Fo$bcj2Decoder" (Join-Path $root 'src\Lzma922\Bcj2.c') | Out-Host
+    if ($LASTEXITCODE) { throw 'clang-cl failed for Bcj2 debug decoder' }
+} else {
+    & nasm -f win32 -O9 (Join-Path $root 'src\Lzma922\Bcj2Decode.asm') -o $bcj2Decoder
+    if ($LASTEXITCODE) { throw 'NASM failed for BCJ2 decoder' }
+}
 
 $objects = @(
     (Join-Path $build 'SfxSetupMicro.obj')
     (Join-Path $build 'sevenzip_single_minimal.obj')
     (Join-Path $build 'lzma_static_x86.obj')
-    (Join-Path $build 'Bcj2.obj')
+    $bcj2Decoder
     $bcjDecoder
     (Join-Path $Msvc 'lib\x86\chkstk.obj')
 )

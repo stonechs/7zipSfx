@@ -3,7 +3,7 @@ param(
     [string]$Crinkler = 'D:\2026work\7zipSfx\tools\Crinkler.exe',
     [string]$Msvc = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\BuildTools\VC\Tools\MSVC\14.44.35207",
     [string]$SdkVersion = '10.0.26100.0',
-    [string]$Version = 'V1.2.0',
+    [string]$Version = 'V1.2.1',
     [switch]$DebugChecks
 )
 $ErrorActionPreference = 'Stop'
@@ -24,12 +24,20 @@ $flags = @('-Oz', '-fno-stack-protector', '-ffunction-sections',
 if ($DebugChecks) { $flags += '-DSFX_DEBUG' }
 foreach ($unit in @(
     @{ Name='SfxSetupMicro'; Path=(Join-Path $source 'SfxSetupMicro.c') },
-    @{ Name='sevenzip_single_minimal'; Path=(Join-Path $source 'sevenzip_single_minimal.c') },
-    @{ Name='Bcj2'; Path=(Join-Path $root 'src\Lzma922\Bcj2.c') }
+    @{ Name='sevenzip_single_minimal'; Path=(Join-Path $source 'sevenzip_single_minimal.c') }
 )) {
     $object = Join-Path $build ($unit.Name + '.obj')
     & $Gcc @flags $unit.Path '-o' $object
     if ($LASTEXITCODE) { throw "GCC failed for $($unit.Name)" }
+}
+
+$bcj2Decoder = Join-Path $build 'Bcj2.obj'
+if ($DebugChecks) {
+    & $Gcc @flags (Join-Path $root 'src\Lzma922\Bcj2.c') '-o' $bcj2Decoder
+    if ($LASTEXITCODE) { throw 'GCC failed for Bcj2 debug decoder' }
+} else {
+    & nasm -f win32 -O9 (Join-Path $root 'src\Lzma922\Bcj2Decode.asm') -o $bcj2Decoder
+    if ($LASTEXITCODE) { throw 'NASM failed for BCJ2 decoder' }
 }
 
 $decoder = Join-Path $build 'lzma_static_x86.obj'
@@ -43,7 +51,7 @@ $objects = @(
     (Join-Path $build 'SfxSetupMicro.obj')
     (Join-Path $build 'sevenzip_single_minimal.obj')
     $decoder
-    (Join-Path $build 'Bcj2.obj')
+    $bcj2Decoder
     $bcjDecoder
     (Join-Path $Msvc 'lib\x86\chkstk.obj')
 )
