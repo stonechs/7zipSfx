@@ -258,3 +258,8 @@
 - 精简版正向压力样例 8/8 通过。全功能版专项矩阵 5/5 通过，覆盖 2-coder BCJ2 和 7-Zip 3.12、9.22、15.14、26.04 默认最高压缩档产生的 4-coder BCJ2 归档。DebugChecks 构建成功；未运行负向归档。
 - 结果 CSV：`build/formal-bcj2-asm-tests/final-pressure/micro/20261206-192837/results.csv`、`build/formal-bcj2-asm-tests/final-full-matrix-absolute/results.csv`。V1.2.1 发布说明与 SHA-256 清单在 `dist/V1.2.1/`。
 - 本地正式版本归档；未创建标签或推送远程。
+
+## 2026-12-06 V1.2.1 GitHub 发布
+
+- 将 `main` 和 annotated tag `V1.2.1` 推送到 `origin`；GitHub Release：<https://github.com/stonechs/7zipSfx/releases/tag/V1.2.1>。
+- Release 附件包含精简版与全功能版 EXE、`SHA256SUMS.txt`。GitHub 返回的两个 EXE SHA-256 与本地清单一致；发布后本地 `main` 与 `origin/main` 同步。
