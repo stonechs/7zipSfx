@@ -5,8 +5,8 @@
 .DESCRIPTION
 清空 Base Relocation 数据目录与 .reloc 节原始内容，并设置 RELOCS_STRIPPED。
 清空 Debug 数据目录、调试记录、记录所指向的调试负载和 .debug 节内容。
-可物理移除紧邻文件末尾的 .reloc/.debug* 节并更新节表、节数和 SizeOfImage；
-其他位置的相关数据会清零，保留剩余节的偏移不变。默认写入输入文件旁的
+可物理移除 .reloc/.debug* 节并更新文件偏移、节表、节数和 SizeOfImage；
+默认写入输入文件旁的
 <文件名>-stripped<扩展名>；原文件不会被原地修改。
 
 .PARAMETER InputPath
@@ -281,25 +281,113 @@ foreach ($debugRange in $debugPayloadRanges) {
     }
 }
 
-# Remove target sections only when their raw bytes form the exact end of the file.
-# This preserves overlays and avoids shifting any remaining section or file pointer.
+# Prepare physical removal of all named relocation/debug sections. Their raw ranges
+# are removed from the byte stream; all following file-offset pointers are remapped.
 $removedSections = [System.Collections.Generic.List[object]]::new()
-$newFileLength = [long]$bytes.LongLength
-$remainingSections = @($sections.ToArray())
-while ($true) {
-    $tailSection = @($remainingSections | Where-Object {
-        $_.SizeOfRawData -gt 0 -and ([long]$_.PointerToRawData + [long]$_.SizeOfRawData) -eq $newFileLength
-    } | Select-Object -First 1)
-    if ($tailSection.Count -eq 0) { break }
-    $candidate = $tailSection[0]
-    if ($candidate.Name -ne '.reloc' -and -not $candidate.Name.StartsWith('.debug', [StringComparison]::OrdinalIgnoreCase)) { break }
-    $removedSections.Add($candidate)
-    $newFileLength = [long]$candidate.PointerToRawData
-    $remainingSections = @($remainingSections | Where-Object { $_.HeaderOffset -ne $candidate.HeaderOffset })
+$removedSections.AddRange([object[]]@($sections | Where-Object {
+    $_.Name -eq '.reloc' -or $_.Name.StartsWith('.debug', [StringComparison]::OrdinalIgnoreCase)
+}))
+$removedRanges = [System.Collections.Generic.List[object]]::new()
+foreach ($section in $removedSections) {
+    if ($section.SizeOfRawData -eq 0) { continue }
+    $start = [long]$section.PointerToRawData
+    $end = $start + [long]$section.SizeOfRawData
+    if ($start -lt [long]$sizeOfHeaders -or $end -gt $inputFileLength) {
+        throw "目标节 $($section.Name) 的原始数据范围无效；未生成输出。"
+    }
+    $removedRanges.Add([pscustomobject]@{ Start = $start; End = $end })
+}
+$sortedRemovedRanges = @($removedRanges | Sort-Object Start, End)
+for ($i = 0; $i -lt $sortedRemovedRanges.Count; $i++) {
+    $range = $sortedRemovedRanges[$i]
+    if ($i -gt 0 -and $range.Start -lt $sortedRemovedRanges[$i - 1].End) {
+        throw '待移除节的原始数据范围彼此重叠；未生成输出。'
+    }
+    foreach ($section in $sections) {
+        if ($section.HeaderOffset -in @($removedSections | ForEach-Object HeaderOffset)) { continue }
+        if ($section.SizeOfRawData -eq 0) { continue }
+        $otherStart = [long]$section.PointerToRawData
+        $otherEnd = $otherStart + [long]$section.SizeOfRawData
+        if (Test-Overlap $range.Start $range.End $otherStart $otherEnd) {
+            throw "目标节 $($removedSections | Where-Object { $_.PointerToRawData -eq $range.Start } | Select-Object -First 1 -ExpandProperty Name) 与其他节的原始数据重叠；未生成输出。"
+        }
+    }
+    foreach ($directory in ($directoryRanges | Where-Object { $_.Index -notin @(4, 5, 6) })) {
+        if (Test-Overlap $range.Start $range.End $directory.Start $directory.End) {
+            throw "待移除节与 PE 数据目录 $($directory.Index) 重叠；为避免破坏程序，未生成输出。"
+        }
+    }
+}
+$remainingSections = @($sections | Where-Object { $_.HeaderOffset -notin @($removedSections | ForEach-Object HeaderOffset) })
+$removedBytes = [long]0
+foreach ($range in $sortedRemovedRanges) { $removedBytes += $range.End - $range.Start }
+$newFileLength = $inputFileLength - $removedBytes
+if ($removedSections.Count -gt 0 -and $remainingSections.Count -eq 0) {
+    throw '移除目标节后 PE 将不含任何节；未生成输出。'
 }
 
-# Merge intersecting clear ranges so each byte is cleared once; ranges in removed tail sections
-# are omitted because those bytes will not be written to the output.
+function Get-RemappedFileOffset([uint32]$Offset, [string]$Label) {
+    if ($Offset -eq 0) { return [uint32]0 }
+    $delta = [long]0
+    foreach ($range in $sortedRemovedRanges) {
+        if ([long]$Offset -ge $range.Start -and [long]$Offset -lt $range.End) {
+            throw "$Label 指向待移除节的数据；未生成输出。"
+        }
+        if ([long]$Offset -ge $range.End) { $delta += $range.End - $range.Start }
+    }
+    $mapped = [long]$Offset - $delta
+    if ($mapped -lt 0 -or $mapped -gt [uint32]::MaxValue) { throw "$Label 重映射后越界。" }
+    return [uint32]$mapped
+}
+
+function Assert-RangeOutsideRemoved([uint32]$Offset, [uint64]$Length, [string]$Label) {
+    if ($Offset -eq 0 -or $Length -eq 0) { return }
+    $end = [uint64]$Offset + $Length
+    foreach ($range in $sortedRemovedRanges) {
+        if (Test-Overlap ([long]$Offset) ([long]$end) $range.Start $range.End) {
+            throw "$Label 与待移除节重叠；未生成输出。"
+        }
+    }
+}
+
+# Validate and remap non-section file-offset tables before changing any offsets.
+$symbolTableOffset = Read-U32 $bytes ($coffOffset + 8)
+$symbolCount = Read-U32 $bytes ($coffOffset + 12)
+if ($symbolTableOffset -ne 0) {
+    $symbolTableSize = [uint64]$symbolCount * 18
+    if ([uint64]$symbolTableOffset + $symbolTableSize -gt [uint64]$inputFileLength) { throw 'COFF 符号表超出文件范围。' }
+    Assert-RangeOutsideRemoved $symbolTableOffset $symbolTableSize 'COFF 符号表'
+}
+$securityDirectoryOffset = $null
+$securityFileOffset = [uint32]0
+$securitySize = [uint32]0
+if ($numberOfDirectories -gt 4) {
+    $securityDirectoryOffset = $directoryOffset + 4 * 8
+    $securityFileOffset = Read-U32 $bytes $securityDirectoryOffset
+    $securitySize = Read-U32 $bytes ($securityDirectoryOffset + 4)
+    if (($securityFileOffset -eq 0) -xor ($securitySize -eq 0)) { throw 'Security 目录的文件偏移/大小不一致。' }
+    if ($securityFileOffset -ne 0) {
+        if ([uint64]$securityFileOffset + [uint64]$securitySize -gt [uint64]$inputFileLength) { throw 'Security 证书表超出文件范围。' }
+        Assert-RangeOutsideRemoved $securityFileOffset $securitySize 'Security 证书表'
+    }
+}
+foreach ($section in $remainingSections) {
+    foreach ($field in @(
+        @{ Offset = 24; CountOffset = 32; EntrySize = 10; Label = 'COFF 重定位表' },
+        @{ Offset = 28; CountOffset = 34; EntrySize = 6; Label = '行号表' }
+    )) {
+        $pointer = Read-U32 $bytes ($section.HeaderOffset + $field.Offset)
+        $count = Read-U16 $bytes ($section.HeaderOffset + $field.CountOffset)
+        if ($pointer -ne 0) {
+            $tableSize = [uint64]$count * [uint64]$field.EntrySize
+            if ([uint64]$pointer + $tableSize -gt [uint64]$inputFileLength) { throw "$($field.Label) 超出文件范围。" }
+            Assert-RangeOutsideRemoved $pointer $tableSize $field.Label
+        }
+    }
+}
+
+# Merge intersecting clear ranges so each byte is cleared once. Bytes in physically
+# removed sections are cleared in the source buffer but omitted from the output.
 $sortedRanges = @($clearRanges | Sort-Object Start, End)
 $mergedRanges = [System.Collections.Generic.List[object]]::new()
 foreach ($range in $sortedRanges) {
@@ -313,9 +401,7 @@ foreach ($range in $sortedRanges) {
 
 $bytesCleared = [long]0
 foreach ($range in $mergedRanges) {
-    if ($range.Start -ge $newFileLength) { continue }
-    $rangeEnd = [Math]::Min($range.End, $newFileLength)
-    $length = [int]($rangeEnd - $range.Start)
+    $length = [int]($range.End - $range.Start)
     [Array]::Clear($bytes, [int]$range.Start, $length)
     $bytesCleared += $length
 }
@@ -327,6 +413,22 @@ Write-U16 $bytes $characteristicsOffset ([uint16]($characteristics -bor 0x0001))
 
 if ($removedSections.Count -gt 0) {
     $retainedHeaders = @($remainingSections | Sort-Object HeaderOffset)
+
+    if ($symbolTableOffset -ne 0) {
+        Write-U32 $bytes ($coffOffset + 8) (Get-RemappedFileOffset $symbolTableOffset 'COFF 符号表')
+    }
+    if ($securityFileOffset -ne 0) {
+        Write-U32 $bytes $securityDirectoryOffset (Get-RemappedFileOffset $securityFileOffset 'Security 证书表')
+    }
+    foreach ($section in $remainingSections) {
+        foreach ($fieldOffset in @(20, 24, 28)) {
+            $pointer = Read-U32 $bytes ($section.HeaderOffset + $fieldOffset)
+            if ($pointer -ne 0) {
+                Write-U32 $bytes ($section.HeaderOffset + $fieldOffset) (Get-RemappedFileOffset $pointer '节文件偏移')
+            }
+        }
+    }
+
     for ($i = 0; $i -lt $retainedHeaders.Count; $i++) {
         $destination = $sectionTable + ($i * 40)
         [Array]::Copy($bytes, [int]$retainedHeaders[$i].HeaderOffset, $bytes, [int]$destination, 40)
@@ -348,7 +450,22 @@ if ($removedSections.Count -gt 0) {
     $newSizeOfImage = Align-Up $imageEnd $sectionAlignment
     if ($newSizeOfImage -gt [uint32]::MaxValue) { throw '更新后的 SizeOfImage 超出 PE 可表示范围。' }
     Write-U32 $bytes ($optionalOffset + 56) ([uint32]$newSizeOfImage)
-    [Array]::Resize([ref]$bytes, [int]$newFileLength)
+    [byte[]]$compactedBytes = [byte[]]::new([int]$newFileLength)
+    $sourceOffset = [long]0
+    $destinationOffset = [long]0
+    foreach ($range in $sortedRemovedRanges) {
+        $copyLength = $range.Start - $sourceOffset
+        if ($copyLength -gt 0) {
+            [Array]::Copy($bytes, [int]$sourceOffset, $compactedBytes, [int]$destinationOffset, [int]$copyLength)
+            $destinationOffset += $copyLength
+        }
+        $sourceOffset = $range.End
+    }
+    $tailLength = $inputFileLength - $sourceOffset
+    if ($tailLength -gt 0) {
+        [Array]::Copy($bytes, [int]$sourceOffset, $compactedBytes, [int]$destinationOffset, [int]$tailLength)
+    }
+    $bytes = $compactedBytes
 }
 
 $tempPath = Join-Path $outputDirectory ('.' + $outputName + '.' + [Guid]::NewGuid().ToString('N') + '.tmp')
